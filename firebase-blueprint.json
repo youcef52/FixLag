@@ -1,0 +1,125 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated FIX LAG user profile synced via Google Sign-In",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from Google account"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Gmail address from Google account"
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile photo URL from Google account"
+        },
+        "favoriteRegionIds": {
+          "type": "array",
+          "description": "Optional list of favorited server region IDs"
+        },
+        "myGamePackages": {
+          "type": "array",
+          "description": "Optional list of user game package names"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["userId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "VpnServer": {
+      "title": "VpnServer",
+      "description": "Admin-managed VPN server node configuration (free test or paid production nodes). Never stores private or admin keys.",
+      "type": "object",
+      "properties": {
+        "regionId": {
+          "type": "string",
+          "description": "Target region ID (europe, middle_east, north_america, south_america, asia, africa, oceania)"
+        },
+        "endpointHost": {
+          "type": "string",
+          "description": "Public IP or hostname of the WireGuard VPN server"
+        },
+        "endpointPort": {
+          "type": "integer",
+          "description": "WireGuard UDP/TCP endpoint port (default 51820)"
+        },
+        "publicKey": {
+          "type": "string",
+          "description": "WireGuard server Curve25519 public key (44-char Base64)"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the server node is active or temporarily disabled by admin"
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["free", "paid"],
+          "description": "Server tier managed by developer (free for testing, paid for production)"
+        },
+        "maxConnections": {
+          "type": "integer",
+          "description": "Optional max concurrent user capacity for load balancing"
+        },
+        "activeConnections": {
+          "type": "integer",
+          "description": "Optional current active user count"
+        },
+        "cpuPct": {
+          "type": "number",
+          "description": "Optional server CPU usage percentage (0..100)"
+        },
+        "ramPct": {
+          "type": "number",
+          "description": "Optional server RAM usage percentage (0..100)"
+        },
+        "bandwidthMbps": {
+          "type": "number",
+          "description": "Optional current bandwidth usage in Mbps"
+        },
+        "maxBandwidthMbps": {
+          "type": "number",
+          "description": "Optional max bandwidth capacity in Mbps"
+        },
+        "apiBaseUrl": {
+          "type": "string",
+          "description": "Optional peer-provisioning backend API base URL"
+        },
+        "clientAddress": {
+          "type": "string",
+          "description": "Optional WireGuard interface CIDR address (e.g. 10.2.0.2/32)"
+        },
+        "dnsServers": {
+          "type": "string",
+          "description": "Optional comma-separated DNS servers for the WireGuard interface (e.g. 10.2.0.1)"
+        }
+      },
+      "required": ["regionId", "endpointHost", "endpointPort", "publicKey", "enabled"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and cloud-synced preferences owned strictly by userId"
+    },
+    "/servers/{serverId}": {
+      "schema": { "$ref": "#/entities/VpnServer" },
+      "description": "Admin-managed VPN server nodes synced in real time to authenticated clients (client writes forbidden)"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">FIX LAG</string>
+    <string name="vpn_notif_channel_name">Connexion FIX LAG</string>
+    <string name="vpn_notif_channel_desc">Affiche le statut du tunnel de jeu actif et la latence en direct</string>
+    <string name="slogan">Jouez plus fluide. Gagnez mieux.</string>
+</resources>

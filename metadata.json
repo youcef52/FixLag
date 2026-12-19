@@ -1,0 +1,6 @@
+{
+  "name": "FIX LAG",
+  "description": "Gaming network optimizer with universal game discovery, region-based routing, real latency diagnostics, and VpnService support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
