@@ -1,5 +1,8 @@
 package com.example.fixlag.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,14 +34,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.fixlag.data.SubscriptionPlanType
@@ -46,14 +52,8 @@ import com.example.fixlag.ui.FixLagUiState
 import com.example.fixlag.ui.LocalizedStrings
 import com.example.fixlag.ui.components.PrimaryCyanButton
 import com.example.fixlag.ui.theme.GoldAccent
-import com.example.fixlag.ui.theme.MidnightBorder
-import com.example.fixlag.ui.theme.MidnightCard
 import com.example.fixlag.ui.theme.NeonCyan
-import com.example.fixlag.ui.theme.ObsidianBg
 import com.example.fixlag.ui.theme.PingGreen
-import com.example.fixlag.ui.theme.TextMuted
-import com.example.fixlag.ui.theme.TextPrimary
-import com.example.fixlag.ui.theme.TextSecondary
 
 /** Screen 6: Subscription Screen matching the exact reference blueprint. */
 @Composable
@@ -65,6 +65,7 @@ fun SubscriptionScreen(
     onConfirmPlan: () -> Unit
 ) {
     val themeColors = com.example.fixlag.ui.theme.LocalFixLagColors.current
+    val context = LocalContext.current
     Box(modifier = Modifier.fillMaxSize()) {
         com.example.fixlag.ui.components.FixLagNeonBackdrop(
             modifier = Modifier.fillMaxSize(),
@@ -163,9 +164,9 @@ fun SubscriptionScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-        // Monthly / Quarterly / Annual Plan Cards
+        // Monthly ($4.99) / 3 Months ($11.99) / 6 Months ($19.99) / Annual ($24.99) Plan Cards
         PlanOptionCard(
             title = strings.monthlyPlan,
             priceLine = "${SubscriptionPlanType.MONTHLY.priceLabel} ${strings.periodMonthly}",
@@ -174,29 +175,39 @@ fun SubscriptionScreen(
             onClick = { onSelectPlan(SubscriptionPlanType.MONTHLY) },
             testTag = "plan_card_monthly"
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         PlanOptionCard(
             title = strings.quarterlyPlan,
             priceLine = "${SubscriptionPlanType.QUARTERLY.priceLabel} ${strings.periodQuarterly}",
-            badge = strings.save35Badge,
+            badge = strings.save20Badge,
             selected = uiState.selectedPlanType == SubscriptionPlanType.QUARTERLY,
             onClick = { onSelectPlan(SubscriptionPlanType.QUARTERLY) },
             testTag = "plan_card_quarterly"
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        PlanOptionCard(
+            title = strings.semiAnnualPlan,
+            priceLine = "${SubscriptionPlanType.SEMI_ANNUAL.priceLabel} ${strings.periodSemiAnnual}",
+            badge = strings.save33Badge,
+            selected = uiState.selectedPlanType == SubscriptionPlanType.SEMI_ANNUAL,
+            onClick = { onSelectPlan(SubscriptionPlanType.SEMI_ANNUAL) },
+            testTag = "plan_card_semi_annual"
+        )
+        Spacer(modifier = Modifier.height(10.dp))
 
         PlanOptionCard(
             title = strings.annualPlan,
             priceLine = "${SubscriptionPlanType.ANNUAL.priceLabel} ${strings.periodAnnual}",
-            badge = strings.save67Badge,
+            badge = strings.save58Badge,
             selected = uiState.selectedPlanType == SubscriptionPlanType.ANNUAL,
             onClick = { onSelectPlan(SubscriptionPlanType.ANNUAL) },
             testTag = "plan_card_annual"
         )
 
         Spacer(modifier = Modifier.weight(1f))
-        Spacer(modifier = Modifier.height(28.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         val ctaText = if (uiState.selectedPlanType == SubscriptionPlanType.FREE_TRIAL) {
             if (uiState.prefs.trialActive) strings.freeTrialActive else strings.startFreeTrial
@@ -229,8 +240,46 @@ fun SubscriptionScreen(
                 style = MaterialTheme.typography.bodyMedium.copy(color = com.example.fixlag.ui.theme.LocalFixLagColors.current.textMuted)
             )
         }
-        Spacer(modifier = Modifier.height(20.dp))
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            TextButton(
+                onClick = { openPlaySubscriptions(context) },
+                modifier = Modifier.testTag("subscription_manage_play_button")
+            ) {
+                Text(
+                    text = strings.manageSubscriptionLabel,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        color = themeColors.accent,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline
+                    )
+                )
+            }
         }
+        Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+private fun openPlaySubscriptions(context: Context) {
+    val pkgUri = Uri.parse("https://play.google.com/store/account/subscriptions?package=${context.packageName}")
+    val intent = Intent(Intent.ACTION_VIEW, pkgUri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val opened = runCatching { context.startActivity(intent) }.isSuccess
+    if (!opened) {
+        val fallback = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://play.google.com/store/account/subscriptions")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(fallback) }
     }
 }
 

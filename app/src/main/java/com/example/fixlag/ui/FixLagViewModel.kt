@@ -137,6 +137,7 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
     private val _installedGames = MutableStateFlow<List<GameEntry>>(emptyList())
     private val _metrics = MutableStateFlow(NetworkMetrics())
     private val _regionLatencies = MutableStateFlow<Map<String, Int?>>(emptyMap())
+    private val _regionProbes = MutableStateFlow<Map<String, com.example.fixlag.engine.RouteProbeResult>>(emptyMap())
     private val _isProbingRegions = MutableStateFlow(false)
     val isProbingRegions: StateFlow<Boolean> = _isProbingRegions.asStateFlow()
     private val _isMeasuring = MutableStateFlow(false)
@@ -176,7 +177,9 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
         _regionSearch,
         _selectedPlan,
         _bannerMessage,
-        cloudServersFlow
+        cloudServersFlow,
+        _regionLatencies,
+        _regionProbes
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val prefs = values[0] as StoredPreferences
@@ -202,21 +205,33 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
         val banner = values[16] as String?
         @Suppress("UNCHECKED_CAST")
         val cloudServers = values[17] as List<CloudServerRecord>
+        @Suppress("UNCHECKED_CAST")
+        val regionLatencies = values[18] as Map<String, Int?>
+        @Suppress("UNCHECKED_CAST")
+        val regionProbes = values[19] as Map<String, com.example.fixlag.engine.RouteProbeResult>
 
         val myPkgSet = myGames.map { it.packageName }.toSet()
         val configuredServers = mergeConfiguredServers(prefs.remoteServersRaw, cloudServers)
         val mergedGames = mergeGames(FixLagCatalog.catalogGames, installed, myPkgSet)
         val cloudCountByRegion = cloudServers.filter { it.toRemoteServerConfigOrNull() != null }.groupingBy { it.regionId }.eachCount()
+        val bestMeasuredRegionId = regionLatencies.entries
+            .mapNotNull { (id, ms) -> ms?.let { id to it } }
+            .minByOrNull { it.second }
+            ?.first
         val mergedRegions = FixLagCatalog.sevenRegions.map { r ->
             val cfg = configuredServers[r.id]
             val pops = cloudCountByRegion[r.id] ?: if (cfg != null) 1 else 0
+            val probe = regionProbes[r.id]
             r.copy(
                 isFavorite = favRegionIds.contains(r.id),
+                isRecommended = (bestMeasuredRegionId != null && r.id == bestMeasuredRegionId),
                 endpointHost = cfg?.endpointHost,
                 endpointPort = cfg?.endpointPort,
                 availability = if (cfg != null) RegionAvailability.ONLINE else r.availability,
                 activePops = pops,
-                latencyMs = _regionLatencies.value[r.id]
+                latencyMs = regionLatencies[r.id],
+                jitterMs = probe?.jitterMs,
+                packetLossPct = probe?.packetLossPct
             )
         }
 
@@ -249,9 +264,29 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
         connectivityWatcher.start()
         observeNetworkHandoffs()
         refreshInstalledGames()
-        measureNetworkNow()
         measureAllRegionsNow()
+        observeCloudServerChanges()
         observeConnectionTimer()
+    }
+
+    private var lastServerEndpointSignature: String? = null
+
+    private fun observeCloudServerChanges() {
+        viewModelScope.launch {
+            cloudServersFlow.collect { records ->
+                val sig = records
+                    .mapNotNull { rec ->
+                        val cfg = rec.toRemoteServerConfigOrNull() ?: return@mapNotNull null
+                        "${rec.regionId}:${cfg.endpointHost}:${cfg.endpointPort}"
+                    }
+                    .sorted()
+                    .joinToString("|")
+                if (lastServerEndpointSignature != null && sig != lastServerEndpointSignature) {
+                    measureAllRegionsNow()
+                }
+                lastServerEndpointSignature = sig
+            }
+        }
     }
 
     override fun onCleared() {
@@ -268,7 +303,6 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
                         "Transport -> ${event.transport.name} (connected=${event.isConnected})"
                     )
                     if (event.isConnected) {
-                        measureNetworkNow()
                         measureAllRegionsNow()
                         if (FixLagVpnService.vpnState.value == ConnectionState.CONNECTED) {
                             evaluateFailoverIfNeeded()
@@ -286,9 +320,9 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
         val merged = mutableMapOf(
             "europe" to RemoteServerConfig(
                 regionId = "europe",
-                endpointHost = "23.109.47.149",
+                endpointHost = "138.199.6.181",
                 endpointPort = 51820,
-                publicKey = "LeKUfl/z91NiUiUoeu8QSRQI+o27KkO7Lgp2kUjijlw=",
+                publicKey = "kLP1kA+BuzvA6ecozP0c82I8u1aXkZmfMCxBZEqpNHY=",
                 clientAddress = "10.2.0.2/32",
                 dnsServers = "10.2.0.1,1.1.1.1"
             )
@@ -321,7 +355,9 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _isProbingRegions.value = true
             val configuredServers = mergeConfiguredServers(uiState.value.prefs.remoteServersRaw)
-            val updated = _regionLatencies.value.toMutableMap()
+            val latencyLock = Any()
+            val updatedLatencies = _regionLatencies.value.toMutableMap()
+            val updatedProbes = _regionProbes.value.toMutableMap()
             kotlinx.coroutines.coroutineScope {
                 FixLagCatalog.sevenRegions.map { region ->
                     launch {
@@ -333,10 +369,32 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
                         )
                         routingEngine.recordProbe(probe)
                         healthMonitor.recordProbeOutcome(region.id, probe.isReachable)
-                        updated[region.id] = probe.pingMs
-                        _regionLatencies.value = updated.toMap()
+                        synchronized(latencyLock) {
+                            updatedLatencies[region.id] = probe.pingMs
+                            updatedProbes[region.id] = probe
+                            _regionLatencies.value = updatedLatencies.toMap()
+                            _regionProbes.value = updatedProbes.toMap()
+                        }
                     }
                 }
+            }
+            // Keep Home metrics aligned with the selected region after probing all regions
+            val activeRegionId = uiState.value.prefs.selectedRegionId
+            val matchingProbe = if (activeRegionId != "auto") {
+                updatedProbes[activeRegionId]
+            } else {
+                updatedProbes.values.filter { it.isReachable && it.pingMs != null }.minByOrNull { it.pingMs ?: Int.MAX_VALUE }
+            }
+            if (matchingProbe != null) {
+                _metrics.value = _metrics.value.copy(
+                    pingMs = matchingProbe.pingMs,
+                    jitterMs = matchingProbe.jitterMs,
+                    packetLossPct = matchingProbe.packetLossPct,
+                    isMeasured = true,
+                    probeTarget = matchingProbe.serverHost?.let { "$it:${matchingProbe.serverPort ?: 443}" }
+                        ?: matchingProbe.regionId,
+                    lastUpdatedMs = System.currentTimeMillis()
+                )
             }
             _isProbingRegions.value = false
         }
@@ -376,12 +434,45 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
         _vpnGranted.value = FixLagVpnService.isPermissionGranted(context)
     }
 
-    fun measureNetworkNow() {
+    fun measureNetworkNow(targetRegionId: String? = null) {
         if (_isMeasuring.value) return
         viewModelScope.launch {
             _isMeasuring.value = true
-            val result = networkMonitor.measureNetwork(sampleCount = 4)
+            val st = uiState.value
+            val requestedRegionId = targetRegionId ?: st.prefs.selectedRegionId
+            val resolvedRegionId = if (requestedRegionId == "auto") {
+                _regionProbes.value.values
+                    .filter { it.isReachable && it.pingMs != null }
+                    .minByOrNull { it.pingMs ?: Int.MAX_VALUE }
+                    ?.regionId
+                    ?: "auto"
+            } else {
+                requestedRegionId
+            }
+            val configuredServers = mergeConfiguredServers(st.prefs.remoteServersRaw)
+            val cfg = if (resolvedRegionId != "auto") configuredServers[resolvedRegionId] else null
+            val result = networkMonitor.measureForRegion(
+                regionId = resolvedRegionId,
+                overrideHost = cfg?.endpointHost,
+                overridePort = cfg?.endpointPort,
+                sampleCount = 6,
+                timeoutMs = 1500
+            )
             _metrics.value = result
+            if (resolvedRegionId != "auto") {
+                val existing = _regionProbes.value[resolvedRegionId]
+                _regionLatencies.value = _regionLatencies.value + (resolvedRegionId to result.pingMs)
+                if (existing != null) {
+                    _regionProbes.value = _regionProbes.value + (
+                        resolvedRegionId to existing.copy(
+                            pingMs = result.pingMs,
+                            jitterMs = result.jitterMs,
+                            packetLossPct = result.packetLossPct,
+                            isReachable = result.pingMs != null
+                        )
+                    )
+                }
+            }
             if (FixLagVpnService.vpnState.value == ConnectionState.CONNECTED) {
                 result.pingMs?.let { activeSessionPingSamples.add(it) }
                 result.jitterMs?.let { activeSessionJitterSamples.add(it) }
@@ -409,7 +500,7 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
                                 _durationSec.value = if (since > 0L) {
                                     ((System.currentTimeMillis() - since) / 1000L).coerceAtLeast(0L)
                                 } else 0L
-                                if (_durationSec.value % 8L == 0L) {
+                                if (_durationSec.value > 0L && _durationSec.value % 12L == 0L) {
                                     measureNetworkNow()
                                 }
                                 if (_durationSec.value > 0L && _durationSec.value % 24L == 0L) {
@@ -827,7 +918,26 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectRegion(regionId: String) {
-        viewModelScope.launch { prefsRepo.setSelectedRegion(regionId) }
+        viewModelScope.launch {
+            prefsRepo.setSelectedRegion(regionId)
+            val cached = if (regionId != "auto") {
+                _regionProbes.value[regionId]
+            } else {
+                _regionProbes.value.values
+                    .filter { it.isReachable && it.pingMs != null }
+                    .minByOrNull { it.pingMs ?: Int.MAX_VALUE }
+            }
+            if (cached != null) {
+                _metrics.value = _metrics.value.copy(
+                    pingMs = cached.pingMs,
+                    jitterMs = cached.jitterMs,
+                    packetLossPct = cached.packetLossPct,
+                    isMeasured = true,
+                    lastUpdatedMs = System.currentTimeMillis()
+                )
+            }
+            measureNetworkNow(targetRegionId = regionId)
+        }
     }
 
     fun toggleFavoriteRegion(regionId: String, currentlyFav: Boolean) {

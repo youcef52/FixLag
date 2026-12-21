@@ -342,6 +342,7 @@ fun NeonConnectButton(
     onClick: () -> Unit,
     boostProgress: Int? = null,
     boostingLabel: String = "BOOSTING",
+    buttonSize: androidx.compose.ui.unit.Dp = 204.dp,
     modifier: Modifier = Modifier
 ) {
     val isBoosting = boostProgress != null
@@ -367,7 +368,7 @@ fun NeonConnectButton(
 
     Box(
         modifier = modifier
-            .size(204.dp)
+            .size(buttonSize)
             .clip(CircleShape)
             .clickable(onClick = onClick)
             .testTag("home_connect_button"),
@@ -510,6 +511,7 @@ fun NeonConnectButton(
             )
         }
 
+        val buttonScale = (buttonSize / 204.dp).coerceIn(0.65f, 1.15f)
         // Show crisp bold percentage counter while boosting, otherwise power icon
         if (isBoosting) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -517,12 +519,12 @@ fun NeonConnectButton(
                     text = "${boostProgress}%",
                     fontFamily = RajdhaniFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 40.sp,
+                    fontSize = (40f * buttonScale).sp,
                     color = Color.White
                 )
                 Text(
                     text = boostingLabel,
-                    fontSize = 12.sp,
+                    fontSize = (12f * buttonScale).sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = if (boostingLabel == "BOOSTING") 1.8.sp else 0.sp,
                     color = Color(0xFFB57CFF)
@@ -535,7 +537,7 @@ fun NeonConnectButton(
                 } else {
                     Color.White
                 },
-                size = 74.dp
+                size = 74.dp * buttonScale
             )
         }
     }
@@ -816,6 +818,9 @@ fun FixLagBottomBar(
     onNavigate: (String) -> Unit
 ) {
     val colors = com.example.fixlag.ui.theme.LocalFixLagColors.current
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+    ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -906,5 +911,6 @@ fun FixLagBottomBar(
             }
         }
         }
+    }
     }
 }

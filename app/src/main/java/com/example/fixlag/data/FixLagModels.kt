@@ -78,8 +78,9 @@ enum class SubscriptionPlanType(
 ) {
     FREE_TRIAL("trial", "Free", "3 Days"),
     MONTHLY("monthly", "$4.99", "/ month", null),
-    QUARTERLY("quarterly", "$12.99", "/ 3 months", "Save 35%"),
-    ANNUAL("annual", "$39.99", "/ year", "Save 67%")
+    QUARTERLY("quarterly", "$11.99", "/ 3 months", "Save 20%"),
+    SEMI_ANNUAL("semi_annual", "$19.99", "/ 6 months", "Save 33%"),
+    ANNUAL("annual", "$24.99", "/ year", "Save 58%")
 }
 
 data class GameEntry(
@@ -288,16 +289,14 @@ object FixLagCatalog {
             nameEn = "Europe",
             nameAr = "أوروبا",
             shortCode = "EU",
-            availability = RegionAvailability.NOT_CONFIGURED,
-            isRecommended = true
+            availability = RegionAvailability.NOT_CONFIGURED
         ),
         RegionInfo(
             id = "middle_east",
             nameEn = "Middle East",
             nameAr = "الشرق الأوسط",
             shortCode = "ME",
-            availability = RegionAvailability.NOT_CONFIGURED,
-            isRecommended = true
+            availability = RegionAvailability.NOT_CONFIGURED
         ),
         RegionInfo(
             id = "north_america",
@@ -318,8 +317,7 @@ object FixLagCatalog {
             nameEn = "Asia",
             nameAr = "آسيا",
             shortCode = "AS",
-            availability = RegionAvailability.NOT_CONFIGURED,
-            isRecommended = true
+            availability = RegionAvailability.NOT_CONFIGURED
         ),
         RegionInfo(
             id = "africa",

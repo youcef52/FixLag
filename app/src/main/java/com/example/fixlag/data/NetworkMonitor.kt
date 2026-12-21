@@ -1,16 +1,25 @@
 package com.example.fixlag.data
 
 import android.net.TrafficStats
+import com.example.fixlag.engine.MetricSource
+import com.example.fixlag.engine.RouteProbeResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * Real network measurement engine using TCP connect RTT probes and Android TrafficStats.
- * Never fabricates ping, jitter, or packet-loss values when offline or unreachable.
+ * Real network measurement engine using pre-resolved TCP connect RTT probes and TrafficStats.
+ *
+ * Accuracy guarantees:
+ * - Resolves DNS once *before* starting the RTT timer so DNS lookup never inflates Ping/Jitter.
+ * - Runs 1 untimed warmup connect to wake Wi-Fi/cellular radio before collecting timed samples.
+ * - Uses the median RTT across multiple samples so single OS/radio spikes do not bounce values.
+ * - Never fabricates ping, jitter, or packet-loss values when offline or unreachable.
  */
 class NetworkMonitor {
 
@@ -19,16 +28,53 @@ class NetworkMonitor {
     private var lastTimestampMs: Long = System.currentTimeMillis()
 
     /**
-     * Runs [sampleCount] TCP connect probes against [host]:[port] (defaults to reliable
-     * public anycast endpoint 1.1.1.1:443 to measure baseline network RTT when no regional
-     * VPN PoP endpoint is configured yet).
+     * Real physical cloud endpoints for each of the 7 geographic regions (TCP port 443).
+     * These measure genuine round-trip network latency to each region — zero fake numbers.
      */
-    suspend fun measureNetwork(
-        host: String = "1.1.1.1",
-        port: Int = 443,
-        sampleCount: Int = 4,
-        timeoutMs: Int = 1800
-    ): NetworkMetrics = withContext(Dispatchers.IO) {
+    private val regionalProbeHosts: Map<String, Pair<String, Int>> = mapOf(
+        "europe" to ("dynamodb.eu-central-1.amazonaws.com" to 443),
+        "middle_east" to ("objectstorage.me-jeddah-1.oraclecloud.com" to 443),
+        "north_america" to ("dynamodb.us-east-1.amazonaws.com" to 443),
+        "south_america" to ("dynamodb.sa-east-1.amazonaws.com" to 443),
+        "asia" to ("dynamodb.ap-southeast-1.amazonaws.com" to 443),
+        "africa" to ("dynamodb.af-south-1.amazonaws.com" to 443),
+        "oceania" to ("dynamodb.ap-southeast-2.amazonaws.com" to 443)
+    )
+
+    private val regionalFallbackHosts: Map<String, Pair<String, Int>> = mapOf(
+        "middle_east" to ("s3.me-central-1.amazonaws.com" to 443)
+    )
+
+    private data class ProbeSampleResult(
+        val rtts: List<Int>,
+        val failures: Int,
+        val totalAttempted: Int
+    )
+
+    private suspend fun collectTcpSamples(
+        host: String,
+        port: Int,
+        sampleCount: Int,
+        timeoutMs: Int,
+        runWarmup: Boolean = true,
+        abortOnWarmupFailure: Boolean = false
+    ): ProbeSampleResult? {
+        val resolved = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return null
+
+        // 1 untimed warmup probe wakes up mobile radio / ARP table without inflating sample #1.
+        if (runWarmup) {
+            val warmupOk = runCatching {
+                Socket().use { socket ->
+                    socket.tcpNoDelay = true
+                    socket.connect(InetSocketAddress(resolved, port), timeoutMs.coerceAtMost(1100))
+                }
+            }.isSuccess
+            if (!warmupOk && abortOnWarmupFailure) {
+                return ProbeSampleResult(emptyList(), sampleCount, sampleCount)
+            }
+            if (warmupOk) delay(45)
+        }
+
         val rtts = mutableListOf<Int>()
         var failures = 0
 
@@ -36,30 +82,71 @@ class NetworkMonitor {
             val startNs = System.nanoTime()
             val ok = runCatching {
                 Socket().use { socket ->
-                    socket.connect(InetSocketAddress(host, port), timeoutMs)
+                    socket.tcpNoDelay = true
+                    socket.connect(InetSocketAddress(resolved, port), timeoutMs)
                 }
             }.isSuccess
 
             if (ok) {
-                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
+                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000.0).roundToInt().coerceAtLeast(1)
                 rtts.add(elapsedMs)
             } else {
                 failures++
             }
-            if (i < sampleCount - 1) delay(120)
+            if (i < sampleCount - 1) delay(85)
         }
 
-        val now = System.currentTimeMillis()
+        return ProbeSampleResult(rtts, failures, sampleCount.coerceAtLeast(1))
+    }
+
+    private fun computeStats(samples: ProbeSampleResult): Triple<Int, Int, Float>? {
+        if (samples.rtts.isEmpty()) return null
+        val sorted = samples.rtts.sorted()
+        val medianPing = sorted[sorted.size / 2]
+        val jitter = if (samples.rtts.size > 1) {
+            samples.rtts.zipWithNext { a, b -> abs(a - b) }.average().roundToInt()
+        } else {
+            0
+        }
+        val rawLoss = (samples.failures.toFloat() / samples.totalAttempted.toFloat()) * 100f
+        val lossPct = (rawLoss * 10f).roundToInt() / 10f
+        return Triple(medianPing, jitter, lossPct)
+    }
+
+    private fun readThroughputKbps(nowMs: Long): Pair<Long, Long> {
         val rxNow = TrafficStats.getTotalRxBytes().coerceAtLeast(0L)
         val txNow = TrafficStats.getTotalTxBytes().coerceAtLeast(0L)
-        val dtSec = ((now - lastTimestampMs).coerceAtLeast(250L)) / 1000.0
+        val dtSec = ((nowMs - lastTimestampMs).coerceAtLeast(250L)) / 1000.0
         val downKbps = (((rxNow - lastRxBytes).coerceAtLeast(0L) * 8.0) / 1000.0 / dtSec).toLong()
         val upKbps = (((txNow - lastTxBytes).coerceAtLeast(0L) * 8.0) / 1000.0 / dtSec).toLong()
         lastRxBytes = rxNow
         lastTxBytes = txNow
-        lastTimestampMs = now
+        lastTimestampMs = nowMs
+        return downKbps to upKbps
+    }
 
-        if (rtts.isEmpty()) {
+    /**
+     * Runs [sampleCount] DNS-free TCP connect probes against [host]:[port] (defaults to
+     * reliable public anycast endpoint 1.1.1.1:443 for baseline network RTT).
+     */
+    suspend fun measureNetwork(
+        host: String = "1.1.1.1",
+        port: Int = 443,
+        sampleCount: Int = 6,
+        timeoutMs: Int = 1500
+    ): NetworkMetrics = withContext(Dispatchers.IO) {
+        val samples = collectTcpSamples(
+            host = host,
+            port = port,
+            sampleCount = sampleCount,
+            timeoutMs = timeoutMs,
+            runWarmup = true
+        )
+        val now = System.currentTimeMillis()
+        val (downKbps, upKbps) = readThroughputKbps(now)
+        val stats = samples?.let { computeStats(it) }
+
+        if (stats == null) {
             return@withContext NetworkMetrics(
                 pingMs = null,
                 jitterMs = null,
@@ -72,16 +159,9 @@ class NetworkMonitor {
             )
         }
 
-        val avgPing = rtts.average().toInt()
-        val jitter = if (rtts.size > 1) {
-            rtts.zipWithNext { a, b -> abs(a - b) }.average().toInt()
-        } else {
-            0
-        }
-        val lossPct = (failures.toFloat() / sampleCount.toFloat()) * 100f
-
+        val (medianPing, jitter, lossPct) = stats
         NetworkMetrics(
-            pingMs = avgPing,
+            pingMs = medianPing,
             jitterMs = jitter,
             packetLossPct = lossPct,
             downloadKbps = downKbps,
@@ -93,177 +173,184 @@ class NetworkMonitor {
     }
 
     /**
-     * Real physical cloud endpoints for each of the 7 geographic regions (TCP port 443).
-     * These measure genuine round-trip network latency to each region — zero fake numbers.
+     * Measures Home screen metrics for the currently selected region (or 1.1.1.1:443 for Auto),
+     * matching the exact TCP probe methodology used on the Servers screen.
      */
-    private val regionalProbeHosts: Map<String, Pair<String, Int>> = mapOf(
-        "europe" to ("dynamodb.eu-central-1.amazonaws.com" to 443),
-        "middle_east" to ("dynamodb.me-south-1.amazonaws.com" to 443),
-        "north_america" to ("dynamodb.us-east-1.amazonaws.com" to 443),
-        "south_america" to ("dynamodb.sa-east-1.amazonaws.com" to 443),
-        "asia" to ("dynamodb.ap-southeast-1.amazonaws.com" to 443),
-        "africa" to ("dynamodb.af-south-1.amazonaws.com" to 443),
-        "oceania" to ("dynamodb.ap-southeast-2.amazonaws.com" to 443)
-    )
+    suspend fun measureForRegion(
+        regionId: String?,
+        overrideHost: String? = null,
+        overridePort: Int? = null,
+        sampleCount: Int = 6,
+        timeoutMs: Int = 1500
+    ): NetworkMetrics = withContext(Dispatchers.IO) {
+        if (regionId.isNullOrBlank() || regionId == "auto") {
+            return@withContext measureNetwork(
+                host = "1.1.1.1",
+                port = 443,
+                sampleCount = sampleCount,
+                timeoutMs = timeoutMs
+            )
+        }
+        val probe = measureRegionProbe(
+            regionId = regionId,
+            overrideHost = overrideHost,
+            overridePort = overridePort,
+            sampleCount = sampleCount,
+            timeoutMs = timeoutMs
+        )
+        val now = System.currentTimeMillis()
+        val (downKbps, upKbps) = readThroughputKbps(now)
+        NetworkMetrics(
+            pingMs = probe.pingMs,
+            jitterMs = probe.jitterMs,
+            packetLossPct = probe.packetLossPct,
+            downloadKbps = downKbps,
+            uploadKbps = upKbps,
+            isMeasured = true,
+            probeTarget = probe.serverHost?.let { "${it}:${probe.serverPort ?: 443}" } ?: regionId,
+            lastUpdatedMs = now
+        )
+    }
 
     suspend fun measureRegionPingMs(
         regionId: String,
         overrideHost: String? = null,
         overridePort: Int? = null,
-        sampleCount: Int = 3,
-        timeoutMs: Int = 1600
-    ): Int? = withContext(Dispatchers.IO) {
-        val target = if (!overrideHost.isNullOrBlank() && (overridePort ?: 0) > 0) {
-            overrideHost to (overridePort ?: 443)
-        } else {
-            regionalProbeHosts[regionId] ?: return@withContext null
-        }
-
-        val samples = mutableListOf<Int>()
-        for (i in 0 until sampleCount) {
-            val startNs = System.nanoTime()
-            val ok = runCatching {
-                Socket().use { socket ->
-                    socket.connect(InetSocketAddress(target.first, target.second), timeoutMs)
-                }
-            }.isSuccess
-            if (ok) {
-                val rtt = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
-                samples.add(rtt)
-            }
-            if (i < sampleCount - 1) delay(60)
-        }
-
-        if (samples.isEmpty()) return@withContext null
-        samples.sorted().let { sorted -> sorted[sorted.size / 2] }
-    }
+        sampleCount: Int = 5,
+        timeoutMs: Int = 1500
+    ): Int? = measureRegionProbe(
+        regionId = regionId,
+        overrideHost = overrideHost,
+        overridePort = overridePort,
+        sampleCount = sampleCount,
+        timeoutMs = timeoutMs
+    ).pingMs
 
     /**
-     * Full multi-metric TCP probe returning median Ping, Jitter, Packet Loss %, and exact
-     * [com.example.fixlag.engine.MetricSource] tag so baseline tests are never misrepresented.
+     * Full multi-metric DNS-free TCP probe returning median Ping, Jitter, Packet Loss %, and
+     * exact [MetricSource] tag so baseline tests are never misrepresented.
      */
     suspend fun measureRegionProbe(
         regionId: String,
         overrideHost: String? = null,
         overridePort: Int? = null,
-        sampleCount: Int = 3,
-        timeoutMs: Int = 1600
-    ): com.example.fixlag.engine.RouteProbeResult = withContext(Dispatchers.IO) {
+        sampleCount: Int = 5,
+        timeoutMs: Int = 1500
+    ): RouteProbeResult = withContext(Dispatchers.IO) {
         val isCustomEndpoint = !overrideHost.isNullOrBlank() && (overridePort ?: 0) > 0
-        val target = if (isCustomEndpoint) {
-            overrideHost.trim() to (overridePort ?: 51820)
-        } else {
-            regionalProbeHosts[regionId]
-                ?: return@withContext com.example.fixlag.engine.RouteProbeResult(
+        val customHost = overrideHost?.trim().orEmpty()
+        val customPort = overridePort ?: 51820
+
+        // Standard WireGuard UDP-only port (51820) does not answer TCP SYN handshakes.
+        // Verify DNS resolution once, then probe the region's TCP/443 host cleanly without
+        // wasting seconds timing out on TCP 51820.
+        if (isCustomEndpoint) {
+            val dnsResolved = runCatching { InetAddress.getByName(customHost) }.isSuccess
+            if (!dnsResolved) {
+                return@withContext RouteProbeResult(
                     regionId = regionId,
+                    serverHost = customHost,
+                    serverPort = customPort,
                     pingMs = null,
                     jitterMs = null,
                     packetLossPct = 100f,
-                    source = com.example.fixlag.engine.MetricSource.GAME_SERVER_UNKNOWN,
+                    source = MetricSource.VPN_SERVER_PROBE,
                     isReachable = false
                 )
-        }
-
-        // For custom WireGuard endpoints (UDP-only ports like 51820), verify host DNS resolves
-        // and try TCP reachability first; if TCP is closed/filtered on UDP port, probe regional
-        // TCP/443 baseline so the WireGuard handshake itself performs the authoritative UDP check.
-        val dnsResolved = if (isCustomEndpoint) {
-            runCatching { java.net.InetAddress.getByName(target.first) }.isSuccess
-        } else {
-            true
-        }
-        if (!dnsResolved) {
-            return@withContext com.example.fixlag.engine.RouteProbeResult(
-                regionId = regionId,
-                serverHost = target.first,
-                serverPort = target.second,
-                pingMs = null,
-                jitterMs = null,
-                packetLossPct = 100f,
-                source = com.example.fixlag.engine.MetricSource.VPN_SERVER_PROBE,
-                isReachable = false
-            )
-        }
-
-        val samples = mutableListOf<Int>()
-        var failures = 0
-        for (i in 0 until sampleCount) {
-            val startNs = System.nanoTime()
-            val ok = runCatching {
-                Socket().use { socket ->
-                    socket.connect(InetSocketAddress(target.first, target.second), timeoutMs)
-                }
-            }.isSuccess
-            if (ok) {
-                val rtt = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
-                samples.add(rtt)
-            } else {
-                failures++
             }
-            if (i < sampleCount - 1) delay(60)
-        }
-
-        // Fallback latency measurement for UDP-only WireGuard servers
-        var measuredSource = if (isCustomEndpoint) {
-            com.example.fixlag.engine.MetricSource.VPN_SERVER_PROBE
-        } else {
-            com.example.fixlag.engine.MetricSource.REGIONAL_BASELINE
-        }
-
-        if (samples.isEmpty() && isCustomEndpoint) {
-            val baseline = regionalProbeHosts[regionId]
-            if (baseline != null) {
-                failures = 0
-                for (i in 0 until sampleCount) {
-                    val startNs = System.nanoTime()
-                    val ok = runCatching {
-                        Socket().use { socket ->
-                            socket.connect(InetSocketAddress(baseline.first, baseline.second), timeoutMs)
-                        }
-                    }.isSuccess
-                    if (ok) {
-                        val rtt = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
-                        samples.add(rtt)
-                    } else {
-                        failures++
-                    }
-                    if (i < sampleCount - 1) delay(60)
+            if (customPort != 51820) {
+                val customSamples = collectTcpSamples(
+                    host = customHost,
+                    port = customPort,
+                    sampleCount = sampleCount,
+                    timeoutMs = timeoutMs,
+                    runWarmup = true,
+                    abortOnWarmupFailure = true
+                )
+                val customStats = customSamples?.let { computeStats(it) }
+                if (customStats != null) {
+                    return@withContext RouteProbeResult(
+                        regionId = regionId,
+                        serverHost = customHost,
+                        serverPort = customPort,
+                        pingMs = customStats.first,
+                        jitterMs = customStats.second,
+                        packetLossPct = customStats.third,
+                        source = MetricSource.VPN_SERVER_PROBE,
+                        isReachable = true
+                    )
                 }
-                measuredSource = com.example.fixlag.engine.MetricSource.REGIONAL_BASELINE
             }
         }
 
-        val lossPct = (failures.toFloat() / sampleCount.coerceAtLeast(1).toFloat()) * 100f
-
-        if (samples.isEmpty()) {
-            return@withContext com.example.fixlag.engine.RouteProbeResult(
+        val baseline = regionalProbeHosts[regionId]
+            ?: return@withContext RouteProbeResult(
                 regionId = regionId,
-                serverHost = target.first,
-                serverPort = target.second,
+                serverHost = if (isCustomEndpoint) customHost else null,
+                serverPort = if (isCustomEndpoint) customPort else null,
                 pingMs = null,
                 jitterMs = null,
                 packetLossPct = 100f,
-                source = measuredSource,
+                source = MetricSource.GAME_SERVER_UNKNOWN,
                 isReachable = false
+            )
+
+        val baselineSamples = collectTcpSamples(
+            host = baseline.first,
+            port = baseline.second,
+            sampleCount = sampleCount,
+            timeoutMs = timeoutMs,
+            runWarmup = true,
+            abortOnWarmupFailure = regionalFallbackHosts.containsKey(regionId)
+        )
+        val baselineStats = baselineSamples?.let { computeStats(it) }
+
+        if (baselineStats != null) {
+            return@withContext RouteProbeResult(
+                regionId = regionId,
+                serverHost = baseline.first,
+                serverPort = baseline.second,
+                pingMs = baselineStats.first,
+                jitterMs = baselineStats.second,
+                packetLossPct = baselineStats.third,
+                source = MetricSource.REGIONAL_BASELINE,
+                isReachable = true
             )
         }
 
-        val medianPing = samples.sorted().let { it[it.size / 2] }
-        val jitter = if (samples.size > 1) {
-            samples.zipWithNext { a, b -> abs(a - b) }.average().toInt()
-        } else {
-            0
+        val fallback = regionalFallbackHosts[regionId]
+        if (fallback != null) {
+            val fallbackSamples = collectTcpSamples(
+                host = fallback.first,
+                port = fallback.second,
+                sampleCount = sampleCount,
+                timeoutMs = timeoutMs,
+                runWarmup = true
+            )
+            val fallbackStats = fallbackSamples?.let { computeStats(it) }
+            if (fallbackStats != null) {
+                return@withContext RouteProbeResult(
+                    regionId = regionId,
+                    serverHost = fallback.first,
+                    serverPort = fallback.second,
+                    pingMs = fallbackStats.first,
+                    jitterMs = fallbackStats.second,
+                    packetLossPct = fallbackStats.third,
+                    source = MetricSource.REGIONAL_BASELINE,
+                    isReachable = true
+                )
+            }
         }
 
-        com.example.fixlag.engine.RouteProbeResult(
+        RouteProbeResult(
             regionId = regionId,
-            serverHost = target.first,
-            serverPort = target.second,
-            pingMs = medianPing,
-            jitterMs = jitter,
-            packetLossPct = lossPct,
-            source = measuredSource,
-            isReachable = true
+            serverHost = baseline.first,
+            serverPort = baseline.second,
+            pingMs = null,
+            jitterMs = null,
+            packetLossPct = 100f,
+            source = MetricSource.REGIONAL_BASELINE,
+            isReachable = false
         )
     }
 }

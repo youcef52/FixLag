@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,20 +52,10 @@ import com.example.fixlag.data.RegionAvailability
 import com.example.fixlag.data.RegionInfo
 import com.example.fixlag.ui.FixLagUiState
 import com.example.fixlag.ui.LocalizedStrings
-import com.example.fixlag.ui.components.RegionEmblem
 import com.example.fixlag.ui.components.SignalBars
 import com.example.fixlag.ui.theme.GoldAccent
-import com.example.fixlag.ui.theme.MidnightBorder
-import com.example.fixlag.ui.theme.MidnightCard
-import com.example.fixlag.ui.theme.MidnightCardElevated
 import com.example.fixlag.ui.theme.NeonBlue
 import com.example.fixlag.ui.theme.NeonCyan
-import com.example.fixlag.ui.theme.ObsidianBg
-import com.example.fixlag.ui.theme.PingGreen
-import com.example.fixlag.ui.theme.TextMuted
-import com.example.fixlag.ui.theme.TextPrimary
-import com.example.fixlag.ui.theme.TextSecondary
-import com.example.fixlag.ui.theme.WarningAmber
 
 /**
  * Screen 5: Servers Screen preserving the exact reference layout,
@@ -91,17 +80,18 @@ fun ServersScreen(
         uiState.regionSearchQuery,
         uiState.prefs.language
     ) {
-        uiState.regions.filter { r ->
-            val tabOk = when (uiState.selectedRegionTab) {
-                1 -> r.isFavorite
-                2 -> r.isRecommended
-                else -> true
-            }
-            val q = uiState.regionSearchQuery.trim()
-            val queryOk = q.isEmpty() ||
-                r.localizedName(uiState.prefs.language).contains(q, ignoreCase = true) ||
+        val base = when (uiState.selectedRegionTab) {
+            1 -> uiState.regions.filter { it.isFavorite }
+            2 -> uiState.regions
+                .filter { it.latencyMs != null }
+                .sortedBy { it.latencyMs ?: Int.MAX_VALUE }
+                .take(3)
+            else -> uiState.regions
+        }
+        val q = uiState.regionSearchQuery.trim()
+        if (q.isEmpty()) base else base.filter { r ->
+            r.localizedName(uiState.prefs.language).contains(q, ignoreCase = true) ||
                 r.shortCode.contains(q, ignoreCase = true)
-            tabOk && queryOk
         }
     }
 
@@ -225,12 +215,65 @@ fun ServersScreen(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
         )
 
-        // List of 7 geographic regions
+        // List with Auto Select first, followed by the 7 geographic regions
+        val autoSelected = uiState.prefs.selectedRegionId == "auto"
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item(key = "auto_select") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (autoSelected) themeColors.cardElevated else themeColors.card)
+                        .border(
+                            width = if (autoSelected) 1.5.dp else 1.dp,
+                            color = if (autoSelected) NeonCyan else themeColors.border,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .clickable { onSelectRegion("auto") }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("servers_auto_select_card"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(GoldAccent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = GoldAccent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.autoSelectTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                color = themeColors.textPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                        Text(
+                            text = strings.autoSelectSubtitle,
+                            style = MaterialTheme.typography.bodyMedium.copy(color = themeColors.textSecondary)
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = NeonCyan
+                    )
+                }
+            }
+
             if (filteredRegions.isEmpty()) {
                 item {
                     Box(
@@ -261,59 +304,6 @@ fun ServersScreen(
                 }
             }
         }
-
-        // Pinned bottom Auto Select card with gold lightning badge (matching reference)
-        val autoSelected = uiState.prefs.selectedRegionId == "auto"
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 12.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (autoSelected) com.example.fixlag.ui.theme.LocalFixLagColors.current.cardElevated else com.example.fixlag.ui.theme.LocalFixLagColors.current.card)
-                .border(
-                    width = 1.dp,
-                    color = if (autoSelected) NeonCyan else com.example.fixlag.ui.theme.LocalFixLagColors.current.border,
-                    shape = RoundedCornerShape(16.dp)
-                )
-                .clickable { onSelectRegion("auto") }
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-                .testTag("servers_auto_select_card"),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(GoldAccent.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Bolt,
-                    contentDescription = null,
-                    tint = GoldAccent,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = strings.autoSelectTitle,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        color = com.example.fixlag.ui.theme.LocalFixLagColors.current.textPrimary,
-                        fontWeight = FontWeight.Bold
-                    )
-                )
-                Text(
-                    text = strings.autoSelectSubtitle,
-                    style = MaterialTheme.typography.bodyMedium.copy(color = com.example.fixlag.ui.theme.LocalFixLagColors.current.textSecondary)
-                )
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = NeonCyan
-            )
-        }
         }
     }
 }
@@ -336,16 +326,17 @@ private fun RegionRow(
         else -> com.example.fixlag.ui.theme.DangerRed
     }
     val statusText = when {
-        region.availability == RegionAvailability.ONLINE -> strings.online
         region.latencyMs != null && region.latencyMs <= 65 -> strings.optimalPing
         region.latencyMs != null && region.latencyMs <= 130 -> strings.goodPing
         region.latencyMs != null -> strings.highLatency
         isProbing -> strings.measuringShort
+        region.availability == RegionAvailability.ONLINE -> strings.online
         region.availability == RegionAvailability.COMING_SOON -> strings.comingSoon
-        else -> strings.notConfigured
+        else -> ""
     }
     val statusColor = when {
         region.latencyMs != null -> pingColor
+        region.availability == RegionAvailability.ONLINE -> themeColors.pingColor
         else -> themeColors.textSecondary
     }
 
@@ -418,10 +409,12 @@ private fun RegionRow(
                     }
                 }
             }
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall.copy(color = statusColor)
-            )
+            if (statusText.isNotEmpty()) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall.copy(color = statusColor)
+                )
+            }
         }
 
         // Clean Signal Bars stacked directly above the live measured ms number
@@ -433,10 +426,13 @@ private fun RegionRow(
             Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = region.latencyMs?.let { "$it ms" } ?: if (isProbing) "..." else "—",
-                fontFamily = com.example.fixlag.ui.theme.RajdhaniFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = pingColor,
+                style = androidx.compose.ui.text.TextStyle(
+                    fontFamily = com.example.fixlag.ui.theme.RajdhaniFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = pingColor,
+                    fontFeatureSettings = "tnum"
+                ),
                 maxLines = 1
             )
         }

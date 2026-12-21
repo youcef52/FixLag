@@ -41,18 +41,15 @@ import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -91,19 +88,9 @@ import com.example.fixlag.ui.theme.DangerRedBorder
 import com.example.fixlag.ui.theme.GoldAccent
 import com.example.fixlag.ui.theme.GoldBg
 import com.example.fixlag.ui.theme.GoldBorder
-import com.example.fixlag.ui.theme.MidnightBorder
-import com.example.fixlag.ui.theme.MidnightCard
-import com.example.fixlag.ui.theme.NeonBlue
 import com.example.fixlag.ui.theme.NeonCyan
-import com.example.fixlag.ui.theme.ObsidianBg
 import com.example.fixlag.ui.theme.PingGreen
-import com.example.fixlag.ui.theme.PingGreenBg
-import com.example.fixlag.ui.theme.PingGreenBorder
 import com.example.fixlag.ui.theme.RajdhaniFontFamily
-import com.example.fixlag.ui.theme.TextMuted
-import com.example.fixlag.ui.theme.TextPrimary
-import com.example.fixlag.ui.theme.TextSecondary
-import com.example.fixlag.ui.theme.WarningAmber
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -115,6 +102,7 @@ fun ProfileScreen(
     strings: LocalizedStrings,
     googlePhotoUrl: String? = null,
     isGoogleSignedIn: Boolean = false,
+    sharedCredentialManager: androidx.credentials.CredentialManager? = null,
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenSubscription: () -> Unit,
@@ -125,7 +113,7 @@ fun ProfileScreen(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val credentialManager = remember(context) { androidx.credentials.CredentialManager.create(context) }
+    val credentialManager = sharedCredentialManager ?: remember(context) { androidx.credentials.CredentialManager.create(context) }
     var isAuthLoading by remember { mutableStateOf(false) }
     var showSupportDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
@@ -252,7 +240,7 @@ fun ProfileScreen(
                     )
                 )
                 Text(
-                    text = if (uiState.prefs.trialActive) "3-Day Trial · Tap to manage" else "Tap to start 3-day free trial",
+                    text = if (uiState.prefs.trialActive) strings.trialManageSubtitle else strings.trialStartSubtitle,
                     style = MaterialTheme.typography.bodyMedium.copy(color = themeColors.textSecondary)
                 )
             }

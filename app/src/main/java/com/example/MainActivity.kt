@@ -39,7 +39,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.fixlag.data.AppLanguage
 import com.example.fixlag.data.ConnectionState
 import com.example.fixlag.data.SubscriptionPlanType
 import com.example.fixlag.ui.FixLagViewModel
@@ -57,7 +56,6 @@ import com.example.fixlag.ui.screens.SubscriptionScreen
 import com.example.fixlag.ui.screens.WelcomeScreen
 import com.example.fixlag.ui.stringsFor
 import com.example.fixlag.ui.theme.FixLagTheme
-import com.example.fixlag.ui.theme.ObsidianBg
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,7 +90,7 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
     }
 
     val strings = remember(uiState.prefs.language) { stringsFor(uiState.prefs.language) }
-    val layoutDir = if (uiState.prefs.language.isRtl && currentRoute != "home") LayoutDirection.Rtl else LayoutDirection.Ltr
+    val layoutDir = if (uiState.prefs.language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     val snackbarHostState = remember { SnackbarHostState() }
 
     // Notification permission launcher (Android 13+) for showing active VPN status cleanly
@@ -121,12 +119,7 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
     ) { result ->
         vm.refreshVpnPermission()
         if (result.resultCode == Activity.RESULT_OK) {
-            val msg = if (uiState.prefs.language == AppLanguage.ARABIC) {
-                "تم منح صلاحية VPN"
-            } else {
-                "VPN permission granted"
-            }
-            vm.showBanner(msg)
+            vm.showBanner(strings.vpnPermissionGrantedMsg)
         }
         requestNotificationsIfNeeded()
     }
@@ -158,12 +151,7 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
         if (result.resultCode == Activity.RESULT_OK) {
             vm.startVpnConnection()
         } else {
-            val msg = if (uiState.prefs.language == AppLanguage.ARABIC) {
-                "تم رفض صلاحية VPN من النظام"
-            } else {
-                "VPN permission denied by system"
-            }
-            vm.showBanner(msg)
+            vm.showBanner(strings.vpnPermissionDeniedMsg)
         }
     }
 
@@ -222,6 +210,31 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
         BottomNavTab.PROFILE.route
     )
 
+    fun navigateToTab(route: String) {
+        val activeRoute = navController.currentDestination?.route
+        if (route == BottomNavTab.HOME.route) {
+            if (activeRoute != BottomNavTab.HOME.route) {
+                val popped = navController.popBackStack(BottomNavTab.HOME.route, inclusive = false)
+                if (!popped) {
+                    navController.navigate(BottomNavTab.HOME.route) {
+                        popUpTo(0) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                }
+            }
+            return
+        }
+        if (route == activeRoute) return
+        navController.navigate(route) {
+            popUpTo(BottomNavTab.HOME.route) {
+                inclusive = false
+                saveState = false
+            }
+            launchSingleTop = true
+            restoreState = false
+        }
+    }
+
     val isDark = uiState.prefs.darkMode
     val view = androidx.compose.ui.platform.LocalView.current
     if (!view.isInEditMode) {
@@ -276,15 +289,7 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
                             FixLagBottomBar(
                                 currentRoute = currentRoute,
                                 strings = strings,
-                                onNavigate = { route ->
-                                    if (route != currentRoute) {
-                                        navController.navigate(route) {
-                                            popUpTo("home") { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    }
-                                }
+                                onNavigate = { route -> navigateToTab(route) }
                             )
                         }
                     }
@@ -296,7 +301,11 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
                     ) {
                     NavHost(
                         navController = navController,
-                        startDestination = "splash"
+                        startDestination = "splash",
+                        enterTransition = { androidx.compose.animation.EnterTransition.None },
+                        exitTransition = { androidx.compose.animation.ExitTransition.None },
+                        popEnterTransition = { androidx.compose.animation.EnterTransition.None },
+                        popExitTransition = { androidx.compose.animation.ExitTransition.None }
                     ) {
                         composable("splash") {
                             SplashScreen(
@@ -351,12 +360,11 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
                                 strings = strings,
                                 boostState = boostState,
                                 onToggleConnection = ::toggleConnection,
-                                onOpenGames = { navController.navigate("games") },
-                                onOpenServers = { navController.navigate("servers") },
+                                onOpenGames = { navigateToTab(BottomNavTab.GAMES.route) },
+                                onOpenServers = { navigateToTab(BottomNavTab.SERVERS.route) },
                                 onOpenSubscription = { navController.navigate("subscription") },
-                                onOpenProfile = { navController.navigate("profile") },
+                                onOpenProfile = { navigateToTab(BottomNavTab.PROFILE.route) },
                                 onOpenSettings = { navController.navigate("settings") },
-                                onRefreshMetrics = { vm.measureNetworkNow() },
                                 onOpenGame = { vm.launchSelectedGame(isAutoLaunch = false) }
                             )
                         }
@@ -370,16 +378,13 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
                                 onSearchChange = vm::setGameSearch,
                                 onSelectGame = { game ->
                                     vm.selectGame(game)
-                                    vm.showBanner("Selected ${game.title}")
-                                    navController.navigate("home") {
-                                        popUpTo("home") { inclusive = false }
-                                        launchSingleTop = true
-                                    }
+                                    vm.showBanner(strings.selectedGameBanner(game.title))
+                                    navigateToTab(BottomNavTab.HOME.route)
                                 },
                                 onToggleMyGame = vm::toggleMyGame,
                                 onRefreshInstalled = {
                                     vm.refreshInstalledGames()
-                                    vm.showBanner("Refreshed installed games")
+                                    vm.showBanner(strings.refreshedGamesBanner)
                                 }
                             )
                         }
@@ -397,11 +402,8 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
                                     val label = if (regionId == "auto") strings.autoServer
                                     else uiState.regions.firstOrNull { it.id == regionId }
                                         ?.localizedName(uiState.prefs.language) ?: regionId
-                                    vm.showBanner("Region set to $label")
-                                    navController.navigate("home") {
-                                        popUpTo("home") { inclusive = false }
-                                        launchSingleTop = true
-                                    }
+                                    vm.showBanner(strings.regionSetBanner(label))
+                                    navigateToTab(BottomNavTab.HOME.route)
                                 },
                                 onToggleFavorite = vm::toggleFavoriteRegion
                             )
@@ -422,8 +424,9 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
                                 strings = strings,
                                 googlePhotoUrl = authUser?.photoUrl?.toString(),
                                 isGoogleSignedIn = authUser != null,
+                                sharedCredentialManager = credentialManager,
                                 onOpenSettings = { navController.navigate("settings") },
-                                onOpenHistory = { navController.navigate("history") },
+                                onOpenHistory = { navigateToTab(BottomNavTab.HISTORY.route) },
                                 onOpenSubscription = { navController.navigate("subscription") },
                                 onGoogleSignInSuccess = vm::onGoogleSignInSuccess,
                                 onGoogleSignOutComplete = vm::onGoogleSignOutComplete,
