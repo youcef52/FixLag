@@ -105,3 +105,170 @@ test("user profile isolation and immutable createdAt rules", async () => {
     })
   );
 });
+
+test("redeem_codes blocks list, unauth access, and standalone writes", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("redeem_codes").doc("AHMED7").set({
+      durationDays: 7,
+      maxUses: 2,
+      usedCount: 0,
+      active: true,
+      label: "Creator Ahmed"
+    });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  await assertFails(unauthDb.collection("redeem_codes").doc("AHMED7").get());
+  await assertFails(aliceDb.collection("redeem_codes").get());
+  await assertFails(
+    aliceDb.collection("redeem_codes").doc("FAKE30").set({
+      durationDays: 30,
+      maxUses: 100,
+      usedCount: 0,
+      active: true
+    })
+  );
+  // Updating usedCount without creating redemption record must fail
+  await assertFails(
+    aliceDb.collection("redeem_codes").doc("AHMED7").update({ usedCount: 1 })
+  );
+  // Creating redemption record without incrementing usedCount must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("redemptions").doc("AHMED7").set({
+      userId: ALICE_UID,
+      code: "AHMED7",
+      durationDays: 7,
+      redeemedAt: new Date(Date.now() - 1000),
+      expiresAt: new Date(Date.now() + 7 * 86400_000)
+    })
+  );
+});
+
+test("atomic redeem succeeds once per user and blocks duplicate/tampered/inactive/expired/maxed", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("redeem_codes").doc("PROMO7").set({
+      durationDays: 7,
+      maxUses: 1,
+      usedCount: 0,
+      active: true
+    });
+    await db.collection("redeem_codes").doc("EXPIRED1").set({
+      durationDays: 7,
+      maxUses: 10,
+      usedCount: 0,
+      active: true,
+      expiresAt: new Date(Date.now() - 60_000)
+    });
+    await db.collection("redeem_codes").doc("INACTIVE1").set({
+      durationDays: 7,
+      maxUses: 10,
+      usedCount: 0,
+      active: false
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const nowMs = Date.now();
+
+  // Valid atomic redeem by Alice
+  await assertSucceeds(
+    aliceDb.runTransaction(async (tx) => {
+      const codeRef = aliceDb.collection("redeem_codes").doc("PROMO7");
+      const redRef = aliceDb.collection("users").doc(ALICE_UID).collection("redemptions").doc("PROMO7");
+      const codeSnap = await tx.get(codeRef);
+      tx.update(codeRef, { usedCount: codeSnap.data().usedCount + 1 });
+      tx.set(redRef, {
+        userId: ALICE_UID,
+        code: "PROMO7",
+        durationDays: 7,
+        redeemedAt: new Date(nowMs - 1000),
+        expiresAt: new Date(nowMs + 7 * 86400_000)
+      });
+    })
+  );
+
+  // Cross-user read & deletion denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("redemptions").doc("PROMO7").get());
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("redemptions").doc("PROMO7").delete());
+
+  // Maxed out code denied for Bob
+  await assertFails(
+    bobDb.runTransaction(async (tx) => {
+      const codeRef = bobDb.collection("redeem_codes").doc("PROMO7");
+      const redRef = bobDb.collection("users").doc(BOB_UID).collection("redemptions").doc("PROMO7");
+      const codeSnap = await tx.get(codeRef);
+      tx.update(codeRef, { usedCount: codeSnap.data().usedCount + 1 });
+      tx.set(redRef, {
+        userId: BOB_UID,
+        code: "PROMO7",
+        durationDays: 7,
+        redeemedAt: new Date(nowMs - 1000),
+        expiresAt: new Date(nowMs + 7 * 86400_000)
+      });
+    })
+  );
+
+  // Expired code denied
+  await assertFails(
+    bobDb.runTransaction(async (tx) => {
+      const codeRef = bobDb.collection("redeem_codes").doc("EXPIRED1");
+      const redRef = bobDb.collection("users").doc(BOB_UID).collection("redemptions").doc("EXPIRED1");
+      const codeSnap = await tx.get(codeRef);
+      tx.update(codeRef, { usedCount: codeSnap.data().usedCount + 1 });
+      tx.set(redRef, {
+        userId: BOB_UID,
+        code: "EXPIRED1",
+        durationDays: 7,
+        redeemedAt: new Date(nowMs - 1000),
+        expiresAt: new Date(nowMs + 7 * 86400_000)
+      });
+    })
+  );
+
+  // Inactive code denied
+  await assertFails(
+    bobDb.runTransaction(async (tx) => {
+      const codeRef = bobDb.collection("redeem_codes").doc("INACTIVE1");
+      const redRef = bobDb.collection("users").doc(BOB_UID).collection("redemptions").doc("INACTIVE1");
+      const codeSnap = await tx.get(codeRef);
+      tx.update(codeRef, { usedCount: codeSnap.data().usedCount + 1 });
+      tx.set(redRef, {
+        userId: BOB_UID,
+        code: "INACTIVE1",
+        durationDays: 7,
+        redeemedAt: new Date(nowMs - 1000),
+        expiresAt: new Date(nowMs + 7 * 86400_000)
+      });
+    })
+  );
+
+  // Tampered durationDays denied
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("redeem_codes").doc("GIFT3").set({
+      durationDays: 3,
+      maxUses: 10,
+      usedCount: 0,
+      active: true
+    });
+  });
+  await assertFails(
+    bobDb.runTransaction(async (tx) => {
+      const codeRef = bobDb.collection("redeem_codes").doc("GIFT3");
+      const redRef = bobDb.collection("users").doc(BOB_UID).collection("redemptions").doc("GIFT3");
+      const codeSnap = await tx.get(codeRef);
+      tx.update(codeRef, { usedCount: codeSnap.data().usedCount + 1 });
+      tx.set(redRef, {
+        userId: BOB_UID,
+        code: "GIFT3",
+        durationDays: 365,
+        redeemedAt: new Date(nowMs - 1000),
+        expiresAt: new Date(nowMs + 365 * 86400_000)
+      });
+    })
+  );
+});
+

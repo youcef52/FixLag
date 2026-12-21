@@ -26,6 +26,9 @@ import com.example.fixlag.data.StoredPreferences
 import com.example.fixlag.data.CloudServerRecord
 import com.example.fixlag.data.CloudServerRepository
 import com.example.fixlag.data.CloudUserRepository
+import com.example.fixlag.data.RedeemCodeRepository
+import com.example.fixlag.data.RedeemErrorCode
+import com.example.fixlag.data.RedeemException
 import com.example.fixlag.data.SubscriptionPlanType
 import com.example.fixlag.engine.ConnectionSecurityGuard
 import com.example.fixlag.engine.NetworkConnectivityWatcher
@@ -86,6 +89,13 @@ data class BoostState(
     val statusLabel: String = ""
 )
 
+data class RedeemUiState(
+    val isLoading: Boolean = false,
+    val errorCode: RedeemErrorCode? = null,
+    val successDays: Int? = null,
+    val successCode: String? = null
+)
+
 class FixLagViewModel(application: Application) : AndroidViewModel(application) {
 
     private val context: Context get() = getApplication<Application>().applicationContext
@@ -95,6 +105,7 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
     private val networkMonitor = NetworkMonitor()
     private val cloudUserRepo = CloudUserRepository(application)
     private val cloudServerRepo = CloudServerRepository(application)
+    private val redeemCodeRepo = RedeemCodeRepository(application)
     private val routingEngine = SmartRoutingEngine()
     private val healthMonitor = ServerHealthMonitor()
     private val connectivityWatcher = NetworkConnectivityWatcher(application)
@@ -151,6 +162,8 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
     private val _bannerMessage = MutableStateFlow<String?>(null)
     private val _boostState = MutableStateFlow(BoostState())
     val boostState: StateFlow<BoostState> = _boostState.asStateFlow()
+    private val _redeemState = MutableStateFlow(RedeemUiState())
+    val redeemState: StateFlow<RedeemUiState> = _redeemState.asStateFlow()
 
     private var boostJob: Job? = null
     private var timerJob: Job? = null
@@ -267,6 +280,9 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
         measureAllRegionsNow()
         observeCloudServerChanges()
         observeConnectionTimer()
+        if (Firebase.auth.currentUser != null) {
+            refreshVipExpiryFromCloud()
+        }
     }
 
     private var lastServerEndpointSignature: String? = null
@@ -1008,16 +1024,57 @@ class FixLagViewModel(application: Application) : AndroidViewModel(application) 
                 favoriteRegionIds = favIds,
                 myGamePackages = myGamePkgs
             )
+            refreshVipExpiryFromCloud()
             showBanner("Signed in with Google: $displayName")
         }
     }
 
     fun onGoogleSignOutComplete() {
         _authUser.value = null
+        _redeemState.value = RedeemUiState()
         viewModelScope.launch {
             prefsRepo.signOut()
             showBanner("Signed out")
         }
+    }
+
+    fun refreshVipExpiryFromCloud() {
+        viewModelScope.launch {
+            redeemCodeRepo.fetchComputedVipExpiryMs().onSuccess { computedExpiry ->
+                prefsRepo.setVipExpiresAtMs(computedExpiry)
+            }
+        }
+    }
+
+    fun redeemPromoCode(rawCode: String) {
+        if (_redeemState.value.isLoading) return
+        viewModelScope.launch {
+            _redeemState.value = RedeemUiState(isLoading = true)
+            val currentPrefs = uiState.value.prefs
+            val result = redeemCodeRepo.redeemCode(
+                rawCode = rawCode,
+                currentActiveExpiryMs = currentPrefs.vipExpiresAtMs
+            )
+            result.onSuccess { outcome ->
+                prefsRepo.setVipExpiresAtMs(outcome.newVipExpiresAtMs)
+                _redeemState.value = RedeemUiState(
+                    isLoading = false,
+                    successDays = outcome.durationDays,
+                    successCode = outcome.code
+                )
+            }.onFailure { err ->
+                val code = (err as? RedeemException)?.errorCode
+                    ?: RedeemErrorCode.NETWORK_OR_PERMISSION
+                _redeemState.value = RedeemUiState(
+                    isLoading = false,
+                    errorCode = code
+                )
+            }
+        }
+    }
+
+    fun clearRedeemFeedback() {
+        _redeemState.value = RedeemUiState()
     }
 
     fun activateFreeTrial() {

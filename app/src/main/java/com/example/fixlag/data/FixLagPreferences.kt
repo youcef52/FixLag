@@ -33,10 +33,14 @@ data class StoredPreferences(
     val trialActive: Boolean = false,
     val trialStartedAtMs: Long = 0L,
     val activePlanId: String = SubscriptionPlanType.FREE_TRIAL.id,
-    val remoteServersRaw: String = ""
+    val remoteServersRaw: String = "",
+    val vipExpiresAtMs: Long = 0L
 ) {
+    val hasActiveVipCode: Boolean
+        get() = vipExpiresAtMs > System.currentTimeMillis()
+
     val hasPaidPlan: Boolean
-        get() = trialActive && activePlanId != SubscriptionPlanType.FREE_TRIAL.id
+        get() = hasActiveVipCode || (trialActive && activePlanId != SubscriptionPlanType.FREE_TRIAL.id)
 
     val isTrialExpired: Boolean
         get() = trialStartedAtMs > 0L &&
@@ -45,6 +49,17 @@ data class StoredPreferences(
 
     val hasActiveAccess: Boolean
         get() = hasPaidPlan || (trialActive && !isTrialExpired)
+
+    val activeRemainingDays: Int
+        get() {
+            val now = System.currentTimeMillis()
+            val trialExpiry = if (trialActive && trialStartedAtMs > 0L) {
+                trialStartedAtMs + TRIAL_DURATION_MS
+            } else 0L
+            val bestExpiry = maxOf(vipExpiresAtMs, trialExpiry)
+            val left = bestExpiry - now
+            return if (left <= 0L) 0 else ((left + 86_399_999L) / 86_400_000L).toInt()
+        }
 
     companion object {
         const val TRIAL_DURATION_MS: Long = 3L * 24L * 60L * 60L * 1000L
@@ -74,6 +89,7 @@ class FixLagPreferences(private val context: Context) {
         val TRIAL_STARTED_MS = longPreferencesKey("trial_started_ms")
         val ACTIVE_PLAN_ID = stringPreferencesKey("active_plan_id")
         val REMOTE_SERVERS_RAW = stringPreferencesKey("remote_servers_raw")
+        val VIP_EXPIRES_AT_MS = longPreferencesKey("vip_expires_at_ms")
     }
 
     val preferencesFlow: Flow<StoredPreferences> = context.fixLagDataStore.data.map { prefs ->
@@ -97,7 +113,8 @@ class FixLagPreferences(private val context: Context) {
             trialActive = prefs[Keys.TRIAL_ACTIVE] ?: false,
             trialStartedAtMs = prefs[Keys.TRIAL_STARTED_MS] ?: 0L,
             activePlanId = prefs[Keys.ACTIVE_PLAN_ID] ?: SubscriptionPlanType.FREE_TRIAL.id,
-            remoteServersRaw = prefs[Keys.REMOTE_SERVERS_RAW] ?: ""
+            remoteServersRaw = prefs[Keys.REMOTE_SERVERS_RAW] ?: "",
+            vipExpiresAtMs = prefs[Keys.VIP_EXPIRES_AT_MS] ?: 0L
         )
     }
 
@@ -173,6 +190,13 @@ class FixLagPreferences(private val context: Context) {
             it[Keys.IS_SIGNED_IN] = false
             it[Keys.USERNAME] = "Guest Player"
             it[Keys.EMAIL] = "Sign in to sync profile"
+            it[Keys.VIP_EXPIRES_AT_MS] = 0L
+        }
+    }
+
+    suspend fun setVipExpiresAtMs(expiresAtMs: Long) {
+        context.fixLagDataStore.edit {
+            it[Keys.VIP_EXPIRES_AT_MS] = expiresAtMs
         }
     }
 

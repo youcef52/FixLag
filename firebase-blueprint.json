@@ -110,6 +110,69 @@
         }
       },
       "required": ["regionId", "endpointHost", "endpointPort", "publicKey", "enabled"]
+    },
+    "RedeemCode": {
+      "title": "RedeemCode",
+      "description": "Admin-managed promo or gift redeem code created in Firebase Console. List access is blocked so codes cannot be enumerated.",
+      "type": "object",
+      "properties": {
+        "durationDays": {
+          "type": "integer",
+          "description": "Number of VIP days granted when redeemed (1..365)"
+        },
+        "maxUses": {
+          "type": "integer",
+          "description": "Maximum number of unique accounts that can redeem this code (1..100000)"
+        },
+        "usedCount": {
+          "type": "integer",
+          "description": "Atomic counter of completed redemptions (starts at 0)"
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the code is currently active and redeemable"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional expiration timestamp after which the code can no longer be redeemed"
+        },
+        "label": {
+          "type": "string",
+          "description": "Optional internal note for the developer (e.g. creator name)"
+        }
+      },
+      "required": ["durationDays", "maxUses", "usedCount", "active"]
+    },
+    "CodeRedemption": {
+      "title": "CodeRedemption",
+      "description": "Immutable per-user record preventing duplicate redemptions of the same code",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the redeeming user"
+        },
+        "code": {
+          "type": "string",
+          "description": "Normalized uppercase redeem code ID"
+        },
+        "durationDays": {
+          "type": "integer",
+          "description": "Granted VIP duration copied from /redeem_codes/{codeId}"
+        },
+        "redeemedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of redemption (FieldValue.serverTimestamp())"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Projected VIP expiration timestamp after applying this redemption"
+        }
+      },
+      "required": ["userId", "code", "durationDays", "redeemedAt", "expiresAt"]
     }
   },
   "firestore": {
@@ -117,9 +180,17 @@
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user profile and cloud-synced preferences owned strictly by userId"
     },
+    "/users/{userId}/redemptions/{codeId}": {
+      "schema": { "$ref": "#/entities/CodeRedemption" },
+      "description": "Immutable redemption audit trail owned by userId preventing duplicate redemptions"
+    },
     "/servers/{serverId}": {
       "schema": { "$ref": "#/entities/VpnServer" },
       "description": "Admin-managed VPN server nodes synced in real time to authenticated clients (client writes forbidden)"
+    },
+    "/redeem_codes/{codeId}": {
+      "schema": { "$ref": "#/entities/RedeemCode" },
+      "description": "Admin-managed promo codes redeemable once per account via atomic transaction (list forbidden)"
     }
   }
 }

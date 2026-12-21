@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,6 +50,7 @@ import com.example.fixlag.ui.screens.HistoryScreen
 import com.example.fixlag.ui.screens.HomeScreen
 import com.example.fixlag.ui.screens.OnboardingScreen
 import com.example.fixlag.ui.screens.ProfileScreen
+import com.example.fixlag.ui.screens.RedeemCodeScreen
 import com.example.fixlag.ui.screens.ServersScreen
 import com.example.fixlag.ui.screens.SettingsScreen
 import com.example.fixlag.ui.screens.SplashScreen
@@ -71,6 +73,7 @@ class MainActivity : ComponentActivity() {
 fun FixLagApp(vm: FixLagViewModel = viewModel()) {
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val boostState by vm.boostState.collectAsStateWithLifecycle()
+    val redeemState by vm.redeemState.collectAsStateWithLifecycle()
     val isProbingRegions by vm.isProbingRegions.collectAsStateWithLifecycle()
     val authUser by vm.authUser.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -92,6 +95,7 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
     val strings = remember(uiState.prefs.language) { stringsFor(uiState.prefs.language) }
     val layoutDir = if (uiState.prefs.language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     val snackbarHostState = remember { SnackbarHostState() }
+    var gameToInstallPrompt by remember { mutableStateOf<com.example.fixlag.data.GameEntry?>(null) }
 
     // Notification permission launcher (Android 13+) for showing active VPN status cleanly
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -171,6 +175,14 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
         ) {
             vm.stopVpnConnection()
         } else {
+            val selectedGame = uiState.selectedGame
+            val isGameInstalledNow = runCatching {
+                context.packageManager.getLaunchIntentForPackage(selectedGame.packageName) != null
+            }.getOrDefault(false)
+            if (!isGameInstalledNow) {
+                gameToInstallPrompt = selectedGame
+                return
+            }
             if (!uiState.prefs.hasActiveAccess && !com.example.BuildConfig.DEBUG) {
                 val msg = if (uiState.prefs.isTrialExpired) {
                     "Your 3-day free trial has ended. Subscribe to continue."
@@ -428,6 +440,7 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
                                 onOpenSettings = { navController.navigate("settings") },
                                 onOpenHistory = { navigateToTab(BottomNavTab.HISTORY.route) },
                                 onOpenSubscription = { navController.navigate("subscription") },
+                                onOpenRedeemCode = { navController.navigate("redeem") },
                                 onGoogleSignInSuccess = vm::onGoogleSignInSuccess,
                                 onGoogleSignOutComplete = vm::onGoogleSignOutComplete,
                                 onSetNotifications = vm::setNotifications,
@@ -441,6 +454,7 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
                                 strings = strings,
                                 onBack = { navController.popBackStack() },
                                 onSelectPlan = vm::selectPlan,
+                                onOpenRedeemCode = { navController.navigate("redeem") },
                                 onConfirmPlan = {
                                     if (uiState.selectedPlanType == SubscriptionPlanType.FREE_TRIAL) {
                                         vm.activateFreeTrial()
@@ -448,6 +462,21 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
                                         vm.showBanner("Configure Google Play Billing & FastAPI verification to process paid plans.")
                                     }
                                 }
+                            )
+                        }
+
+                        composable("redeem") {
+                            RedeemCodeScreen(
+                                uiState = uiState,
+                                redeemState = redeemState,
+                                strings = strings,
+                                isGoogleSignedIn = authUser != null,
+                                sharedCredentialManager = credentialManager,
+                                onBack = { navController.popBackStack() },
+                                onRedeem = vm::redeemPromoCode,
+                                onClearFeedback = vm::clearRedeemFeedback,
+                                onGoogleSignInSuccess = vm::onGoogleSignInSuccess,
+                                onInfoMessage = vm::showBanner
                             )
                         }
 
@@ -469,8 +498,76 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
                         }
                     }
                 }
+                val promptGame = gameToInstallPrompt
+                if (promptGame != null) {
+                    val dialogColors = com.example.fixlag.ui.theme.LocalFixLagColors.current
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { gameToInstallPrompt = null },
+                        containerColor = dialogColors.card,
+                        titleContentColor = dialogColors.textPrimary,
+                        textContentColor = dialogColors.textSecondary,
+                        title = {
+                            androidx.compose.material3.Text(
+                                text = strings.gameNotInstalledTitle,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                            )
+                        },
+                        text = {
+                            androidx.compose.material3.Text(
+                                text = strings.gameNotInstalledMsg(promptGame.title)
+                            )
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.Button(
+                                onClick = {
+                                    openPlayStoreForGame(context, promptGame.packageName)
+                                    gameToInstallPrompt = null
+                                },
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = com.example.fixlag.ui.theme.NeonCyan,
+                                    contentColor = com.example.fixlag.ui.theme.ObsidianBg
+                                ),
+                                modifier = Modifier.testTag("install_game_dialog_confirm")
+                            ) {
+                                androidx.compose.material3.Text(
+                                    text = strings.installGameBtn,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = { gameToInstallPrompt = null }
+                            ) {
+                                androidx.compose.material3.Text(
+                                    text = strings.cancelBtn,
+                                    color = dialogColors.textSecondary
+                                )
+                            }
+                        }
+                    )
+                }
             }
             }
         }
+    }
+}
+
+private fun openPlayStoreForGame(context: android.content.Context, packageName: String) {
+    val marketIntent = android.content.Intent(
+        android.content.Intent.ACTION_VIEW,
+        android.net.Uri.parse("market://details?id=$packageName")
+    ).apply {
+        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val opened = runCatching { context.startActivity(marketIntent) }.isSuccess
+    if (!opened) {
+        val webIntent = android.content.Intent(
+            android.content.Intent.ACTION_VIEW,
+            android.net.Uri.parse("https://play.google.com/store/apps/details?id=$packageName")
+        ).apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(webIntent) }
     }
 }

@@ -112,11 +112,7 @@ fun HomeScreen(
         ConnectionState.RECONNECTING
     )
 
-    val trialRemaining = if (uiState.prefs.trialActive && uiState.prefs.trialStartedAtMs > 0L) {
-        val exp = uiState.prefs.trialStartedAtMs + 3 * 86_400_000L
-        val left = exp - System.currentTimeMillis()
-        if (left <= 0L) 0 else ((left + 86_399_999L) / 86_400_000L).toInt()
-    } else 0
+    val remainingDays = uiState.prefs.activeRemainingDays
 
     val themeColors = com.example.fixlag.ui.theme.LocalFixLagColors.current
     androidx.compose.runtime.CompositionLocalProvider(
@@ -228,6 +224,7 @@ fun HomeScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = when {
+                            uiState.prefs.hasActiveVipCode -> strings.vipActiveLabel
                             uiState.prefs.hasPaidPlan -> strings.premiumPlan
                             uiState.prefs.trialActive -> strings.freeTrialActive
                             else -> strings.premiumPlan
@@ -242,8 +239,8 @@ fun HomeScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (uiState.prefs.trialActive) {
-                            strings.expiresInDays(trialRemaining)
+                        text = if (uiState.prefs.hasActiveVipCode || uiState.prefs.trialActive) {
+                            strings.expiresInDays(remainingDays)
                         } else {
                             strings.freeTrialCardTitle
                         },

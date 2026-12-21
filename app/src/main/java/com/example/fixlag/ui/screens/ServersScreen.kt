@@ -1,5 +1,6 @@
 package com.example.fixlag.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,10 +45,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.fixlag.data.RegionAvailability
 import com.example.fixlag.data.RegionInfo
 import com.example.fixlag.ui.FixLagUiState
@@ -321,13 +325,12 @@ private fun RegionRow(
     val themeColors = com.example.fixlag.ui.theme.LocalFixLagColors.current
     val pingColor = when {
         region.latencyMs == null -> themeColors.textMuted
-        region.latencyMs <= 65 -> themeColors.pingColor
-        region.latencyMs <= 130 -> themeColors.lossColor
+        region.latencyMs <= 120 -> themeColors.pingColor
         else -> com.example.fixlag.ui.theme.DangerRed
     }
     val statusText = when {
         region.latencyMs != null && region.latencyMs <= 65 -> strings.optimalPing
-        region.latencyMs != null && region.latencyMs <= 130 -> strings.goodPing
+        region.latencyMs != null && region.latencyMs <= 120 -> strings.goodPing
         region.latencyMs != null -> strings.highLatency
         isProbing -> strings.measuringShort
         region.availability == RegionAvailability.ONLINE -> strings.online
@@ -355,32 +358,49 @@ private fun RegionRow(
             .testTag("region_row_${region.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Refined glowing purple-identity region badge
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(
-                    androidx.compose.ui.graphics.Brush.linearGradient(
-                        if (isSelected) listOf(Color(0xFF8B3DFF), Color(0xFFB57CFF))
-                        else if (themeColors.isDark) listOf(Color(0xFF28194D), Color(0xFF17122B))
-                        else listOf(Color(0xFFEDE4FF), Color(0xFFD9CCFF))
+        // 3D neon continent emblem badge (fallback to short code for any custom region ID)
+        val iconRes = regionIconRes(region.id)
+        if (iconRes != null) {
+            Image(
+                painter = painterResource(id = iconRes),
+                contentDescription = regionName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .border(
+                        width = if (isSelected) 2.dp else 1.dp,
+                        color = if (isSelected) Color(0xFFB57CFF) else themeColors.borderBright.copy(alpha = 0.45f),
+                        shape = CircleShape
                     )
-                )
-                .border(
-                    width = 1.dp,
-                    color = if (isSelected) Color(0xFFB57CFF) else themeColors.borderBright.copy(alpha = 0.45f),
-                    shape = CircleShape
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = region.shortCode,
-                fontFamily = com.example.fixlag.ui.theme.RajdhaniFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                color = if (isSelected || themeColors.isDark) Color.White else Color(0xFF1A1033)
             )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            if (isSelected) listOf(Color(0xFF8B3DFF), Color(0xFFB57CFF))
+                            else if (themeColors.isDark) listOf(Color(0xFF28194D), Color(0xFF17122B))
+                            else listOf(Color(0xFFEDE4FF), Color(0xFFD9CCFF))
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (isSelected) Color(0xFFB57CFF) else themeColors.borderBright.copy(alpha = 0.45f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = region.shortCode,
+                    fontFamily = com.example.fixlag.ui.theme.RajdhaniFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = if (isSelected || themeColors.isDark) Color.White else Color(0xFF1A1033)
+                )
+            }
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -449,4 +469,15 @@ private fun RegionRow(
             )
         }
     }
+}
+
+private fun regionIconRes(regionId: String): Int? = when (regionId) {
+    "europe" -> R.drawable.img_region_eu
+    "middle_east" -> R.drawable.img_region_me
+    "north_america" -> R.drawable.img_region_na
+    "south_america" -> R.drawable.img_region_sa
+    "asia" -> R.drawable.img_region_as
+    "africa" -> R.drawable.img_region_af
+    "oceania" -> R.drawable.img_region_oc
+    else -> null
 }

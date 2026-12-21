@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -106,6 +107,7 @@ fun ProfileScreen(
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenSubscription: () -> Unit,
+    onOpenRedeemCode: () -> Unit = {},
     onGoogleSignInSuccess: (com.google.firebase.auth.FirebaseUser) -> Unit,
     onGoogleSignOutComplete: () -> Unit,
     onSetNotifications: (Boolean) -> Unit = {},
@@ -233,14 +235,22 @@ fun ProfileScreen(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (uiState.prefs.trialActive) strings.freeTrialActive else strings.freePlan,
+                    text = when {
+                        uiState.prefs.hasActiveVipCode -> strings.vipActiveLabel
+                        uiState.prefs.trialActive -> strings.freeTrialActive
+                        else -> strings.freePlan
+                    },
                     style = MaterialTheme.typography.titleMedium.copy(
                         color = if (themeColors.isDark) GoldAccent else Color(0xFF8C5F00),
                         fontWeight = FontWeight.Bold
                     )
                 )
                 Text(
-                    text = if (uiState.prefs.trialActive) strings.trialManageSubtitle else strings.trialStartSubtitle,
+                    text = when {
+                        uiState.prefs.hasActiveVipCode -> strings.expiresInDays(uiState.prefs.activeRemainingDays)
+                        uiState.prefs.trialActive -> strings.trialManageSubtitle
+                        else -> strings.trialStartSubtitle
+                    },
                     style = MaterialTheme.typography.bodyMedium.copy(color = themeColors.textSecondary)
                 )
             }
@@ -261,6 +271,8 @@ fun ProfileScreen(
                 .background(com.example.fixlag.ui.theme.LocalFixLagColors.current.card)
                 .border(1.dp, com.example.fixlag.ui.theme.LocalFixLagColors.current.border, RoundedCornerShape(16.dp))
         ) {
+            ProfileMenuRow(Icons.Filled.CardGiftcard, strings.redeemCodeTitle, onOpenRedeemCode)
+            HorizontalDivider(color = com.example.fixlag.ui.theme.LocalFixLagColors.current.border.copy(alpha = 0.6f))
             ProfileMenuRow(Icons.Filled.History, strings.connectionHistory, onOpenHistory)
             HorizontalDivider(color = com.example.fixlag.ui.theme.LocalFixLagColors.current.border.copy(alpha = 0.6f))
             ProfileMenuRow(Icons.Filled.Settings, strings.accountSettings, onOpenSettings)

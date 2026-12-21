@@ -62,6 +62,7 @@ fun SubscriptionScreen(
     strings: LocalizedStrings,
     onBack: () -> Unit,
     onSelectPlan: (SubscriptionPlanType) -> Unit,
+    onOpenRedeemCode: () -> Unit = {},
     onConfirmPlan: () -> Unit
 ) {
     val themeColors = com.example.fixlag.ui.theme.LocalFixLagColors.current
@@ -239,6 +240,39 @@ fun SubscriptionScreen(
                 text = strings.securePayments,
                 style = MaterialTheme.typography.bodyMedium.copy(color = com.example.fixlag.ui.theme.LocalFixLagColors.current.textMuted)
             )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(themeColors.card)
+                    .border(1.dp, themeColors.accent.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                    .clickable(onClick = onOpenRedeemCode)
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                    .testTag("subscription_redeem_code_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CardGiftcard,
+                    contentDescription = null,
+                    tint = GoldAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = strings.redeemCodeTitle,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        color = themeColors.textPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(6.dp))

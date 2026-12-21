@@ -77,6 +77,56 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      match /redemptions/{codeId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         isValidCodeId(codeId) &&
+                         !exists(/databases/$(database)/documents/users/$(userId)/redemptions/$(codeId)) &&
+                         incoming().keys().hasAll(['userId', 'code', 'durationDays', 'redeemedAt', 'expiresAt']) &&
+                         incoming().keys().hasOnly(['userId', 'code', 'durationDays', 'redeemedAt', 'expiresAt']) &&
+                         incoming().userId == userId &&
+                         incoming().code == codeId &&
+                         incoming().durationDays is int &&
+                         incoming().redeemedAt is timestamp &&
+                         incoming().redeemedAt <= request.time &&
+                         incoming().redeemedAt >= request.time - duration.value(5, 'm') &&
+                         incoming().expiresAt is timestamp &&
+                         incoming().expiresAt > request.time &&
+                         isCodeRedeemableNow(/databases/$(database)/documents/redeem_codes/$(codeId)) &&
+                         incoming().durationDays == get(/databases/$(database)/documents/redeem_codes/$(codeId)).data.durationDays &&
+                         getAfter(/databases/$(database)/documents/redeem_codes/$(codeId)).data.usedCount ==
+                           get(/databases/$(database)/documents/redeem_codes/$(codeId)).data.usedCount + 1;
+
+        allow update, delete: if false;
+      }
+    }
+
+    function isValidCodeId(codeId) {
+      return codeId is string &&
+             codeId.size() >= 3 &&
+             codeId.size() <= 32 &&
+             codeId.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isCodeRedeemableNow(codePath) {
+      return exists(codePath) &&
+             get(codePath).data.active == true &&
+             get(codePath).data.durationDays is int &&
+             get(codePath).data.durationDays >= 1 &&
+             get(codePath).data.durationDays <= 365 &&
+             get(codePath).data.maxUses is int &&
+             get(codePath).data.maxUses >= 1 &&
+             get(codePath).data.maxUses <= 100000 &&
+             get(codePath).data.usedCount is int &&
+             get(codePath).data.usedCount >= 0 &&
+             get(codePath).data.usedCount < get(codePath).data.maxUses &&
+             (!('expiresAt' in get(codePath).data) ||
+               (get(codePath).data.expiresAt is timestamp &&
+                get(codePath).data.expiresAt > request.time));
     }
 
     // Dynamic VPN server list managed solely by developer via Firebase Console / Admin SDK.
@@ -84,6 +134,35 @@ service cloud.firestore {
     match /servers/{serverId} {
       allow get, list: if isSignedIn();
       allow create, update, delete: if false;
+    }
+
+    // Promo / gift redeem codes created solely by developer in Firebase Console.
+    // Listing is forbidden so codes cannot be scraped. Redemption is atomic with /users/{uid}/redemptions/{codeId}.
+    match /redeem_codes/{codeId} {
+      allow get: if isSignedIn() && isValidCodeId(codeId);
+      allow list: if false;
+      allow create, delete: if false;
+
+      allow update: if isSignedIn() &&
+                       isValidCodeId(codeId) &&
+                       existing().active == true &&
+                       existing().durationDays is int &&
+                       existing().durationDays >= 1 &&
+                       existing().durationDays <= 365 &&
+                       existing().maxUses is int &&
+                       existing().maxUses >= 1 &&
+                       existing().maxUses <= 100000 &&
+                       existing().usedCount is int &&
+                       existing().usedCount >= 0 &&
+                       existing().usedCount < existing().maxUses &&
+                       (!('expiresAt' in existing()) ||
+                         (existing().expiresAt is timestamp &&
+                          existing().expiresAt > request.time)) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['usedCount']) &&
+                       incoming().usedCount is int &&
+                       incoming().usedCount == existing().usedCount + 1 &&
+                       !exists(/databases/$(database)/documents/users/$(request.auth.uid)/redemptions/$(codeId)) &&
+                       existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/redemptions/$(codeId));
     }
   }
 }

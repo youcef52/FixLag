@@ -90,7 +90,6 @@ import com.example.fixlag.ui.theme.PingGreen
 import com.example.fixlag.ui.theme.RajdhaniFontFamily
 import com.example.fixlag.ui.theme.TextMuted
 import com.example.fixlag.ui.theme.TextPrimary
-import com.example.fixlag.ui.theme.WarningAmber
 
 /** Bold geometric stylized "F" mark matching the FIX LAG reference logo. */
 @Composable
@@ -613,8 +612,7 @@ fun SignalBars(
     }
     val activeColor = when {
         latencyMs == null -> TextMuted
-        latencyMs <= 60 -> PingGreen
-        latencyMs <= 120 -> WarningAmber
+        latencyMs <= 120 -> PingGreen
         else -> DangerRed
     }
     Row(
