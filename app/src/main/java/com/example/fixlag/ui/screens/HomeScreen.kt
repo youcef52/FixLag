@@ -62,6 +62,7 @@ fun HomeScreen(
     uiState: FixLagUiState,
     strings: LocalizedStrings,
     boostState: com.example.fixlag.ui.BoostState = com.example.fixlag.ui.BoostState(),
+    getAppIcon: (String) -> android.graphics.drawable.Drawable? = { null },
     onToggleConnection: () -> Unit,
     onOpenGames: () -> Unit,
     onOpenServers: () -> Unit,
@@ -298,12 +299,19 @@ fun HomeScreen(
                         .align(Alignment.Center)
                 )
 
+                val selectedGame = uiState.selectedGame
+                val selectedGameIcon = androidx.compose.runtime.remember(selectedGame.packageName, selectedGame.isInstalled) {
+                    if (selectedGame.isInstalled) getAppIcon(selectedGame.packageName) else null
+                }
+
                 NeonConnectButton(
                     state = uiState.connectionState,
                     onClick = onToggleConnection,
                     boostProgress = if (boostState.active) boostState.progressPct else null,
                     boostingLabel = strings.boosting,
                     buttonSize = lockedButtonSize,
+                    selectedGame = selectedGame,
+                    gameAppIcon = selectedGameIcon,
                     modifier = Modifier.align(Alignment.Center)
                 )
             } // End weighted hero area

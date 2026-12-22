@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -60,6 +61,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -334,23 +336,50 @@ fun WorldMapBackdrop(
     }
 }
 
-/** Iconic large circular glowing neon power button matching the Home reference screen. */
+/** Iconic large circular glowing neon boost button with live selected game artwork inside. */
 @Composable
 fun NeonConnectButton(
     state: ConnectionState,
     onClick: () -> Unit,
     boostProgress: Int? = null,
     boostingLabel: String = "BOOSTING",
-    buttonSize: androidx.compose.ui.unit.Dp = 204.dp,
+    buttonSize: Dp = 204.dp,
+    selectedGame: GameEntry? = null,
+    gameAppIcon: Drawable? = null,
     modifier: Modifier = Modifier
 ) {
     val isBoosting = boostProgress != null
+    val isConnected = state == ConnectionState.CONNECTED || state == ConnectionState.GAME_LAUNCHED
+    val isFailed = state == ConnectionState.FAILED
+    val isConnecting = !isBoosting && state in setOf(
+        ConnectionState.CONNECTING,
+        ConnectionState.TESTING_SERVERS,
+        ConnectionState.SELECTING_BEST_ROUTE,
+        ConnectionState.ESTABLISHING_VPN,
+        ConnectionState.VERIFYING_VPN,
+        ConnectionState.VERIFYING_ROUTING,
+        ConnectionState.PREPARING_GAME,
+        ConnectionState.LAUNCHING_GAME,
+        ConnectionState.RECONNECTING
+    )
+
+    val accentPrimary = when {
+        isConnected -> PingGreen
+        isFailed -> DangerRed
+        else -> Color(0xFF8B3DFF)
+    }
+    val accentLight = when {
+        isConnected -> Color(0xFF6CFFAF)
+        isFailed -> Color(0xFFFF7A85)
+        else -> Color(0xFFB57CFF)
+    }
+
     val transition = rememberInfiniteTransition(label = "connect_pulse")
     val pulse by transition.animateFloat(
         initialValue = 0.94f,
         targetValue = 1.06f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isBoosting) 650 else 1500, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = if (isBoosting) 580 else 1500, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse"
@@ -359,11 +388,49 @@ fun NeonConnectButton(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isBoosting) 900 else 1800, easing = LinearEasing),
+            animation = tween(durationMillis = if (isBoosting) 780 else 1800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "spin"
     )
+    val reverseSpin by transition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "reverse_spin"
+    )
+
+    val artScale by animateFloatAsState(
+        targetValue = when {
+            isBoosting -> 1.12f
+            isConnected -> 1.03f
+            else -> 1.0f
+        },
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "game_art_scale"
+    )
+    val scrimAlpha by animateFloatAsState(
+        targetValue = when {
+            isBoosting -> 0.64f
+            isConnecting -> 0.50f
+            isConnected -> 0.14f
+            else -> 0.18f
+        },
+        animationSpec = tween(durationMillis = 280),
+        label = "game_scrim_alpha"
+    )
+
+    val iconBitmap: Bitmap? = remember(selectedGame?.packageName, gameAppIcon) {
+        runCatching { gameAppIcon?.toBitmap(width = 320, height = 320) }.getOrNull()
+    }
+    val coverResId: Int? = remember(selectedGame?.packageName, selectedGame?.emblemTag, selectedGame?.category) {
+        selectedGame?.let(::resolveGameCoverResId)
+    }
+    val innerDiameter = buttonSize * 0.70f
+    val buttonScale = (buttonSize / 204.dp).coerceIn(0.65f, 1.15f)
 
     Box(
         modifier = modifier
@@ -373,16 +440,17 @@ fun NeonConnectButton(
             .testTag("home_connect_button"),
         contentAlignment = Alignment.Center
     ) {
+        // Back layer: outer glow halo, subtle ring, and progress / resting energy arcs
         Canvas(modifier = Modifier.fillMaxSize()) {
             val c = Offset(size.width / 2f, size.height / 2f)
             val maxR = size.minDimension / 2f
 
-            // Soft purple outer glow
+            // Soft outer glow
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF8B3DFF).copy(alpha = if (isBoosting) 0.58f else 0.40f),
-                        Color(0xFF8B3DFF).copy(alpha = if (isBoosting) 0.24f else 0.16f),
+                        accentPrimary.copy(alpha = if (isBoosting) 0.62f else if (isConnected) 0.44f else 0.40f),
+                        accentPrimary.copy(alpha = if (isBoosting) 0.26f else 0.16f),
                         Color.Transparent
                     ),
                     center = c,
@@ -392,29 +460,51 @@ fun NeonConnectButton(
                 center = c
             )
 
-            // Outer ring in subtle purple
+            // Outer ring in subtle accent color
             drawCircle(
-                color = Color(0xFF8B3DFF).copy(alpha = 0.32f),
+                color = accentPrimary.copy(alpha = if (isBoosting) 0.48f else 0.32f),
                 radius = maxR * 0.93f,
                 center = c,
                 style = Stroke(width = 1.2.dp.toPx())
             )
 
-            // Arc track geometry
+            // Secondary counter-rotating dashed speed arc while boosting
             val arcRadius = maxR * 0.82f
             val arcTopLeft = Offset(c.x - arcRadius, c.y - arcRadius)
             val arcSize = androidx.compose.ui.geometry.Size(arcRadius * 2f, arcRadius * 2f)
 
             if (isBoosting) {
+                val outerSpeedR = maxR * 0.90f
+                val outerTopLeft = Offset(c.x - outerSpeedR, c.y - outerSpeedR)
+                val outerSize = androidx.compose.ui.geometry.Size(outerSpeedR * 2f, outerSpeedR * 2f)
+                drawArc(
+                    color = NeonCyanGlow.copy(alpha = 0.55f),
+                    startAngle = reverseSpin,
+                    sweepAngle = 56f,
+                    useCenter = false,
+                    topLeft = outerTopLeft,
+                    size = outerSize,
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = accentLight.copy(alpha = 0.45f),
+                    startAngle = reverseSpin + 180f,
+                    sweepAngle = 56f,
+                    useCenter = false,
+                    topLeft = outerTopLeft,
+                    size = outerSize,
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                )
+
                 // Dark background track for boost progress
                 drawCircle(
-                    color = Color(0xFF4B2A8F).copy(alpha = 0.45f),
+                    color = Color(0xFF4B2A8F).copy(alpha = 0.48f),
                     radius = arcRadius,
                     center = c,
                     style = Stroke(width = 6.dp.toPx())
                 )
                 // Bright glowing boost sweep arc (0% -> 100%)
-                val sweep = ((boostProgress ?: 0).coerceIn(0, 100) / 100f) * 360f
+                val sweep = (boostProgress.coerceIn(0, 100) / 100f) * 360f
                 drawArc(
                     brush = Brush.sweepGradient(
                         colors = listOf(Color(0xFF8B3DFF), Color(0xFFB57CFF), Color(0xFF1EC8FF), Color(0xFF8B3DFF))
@@ -428,51 +518,42 @@ fun NeonConnectButton(
                 )
                 // Fast spinning bright energy comet
                 drawArc(
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = Color.White.copy(alpha = 0.94f),
                     startAngle = spin,
-                    sweepAngle = 62f,
+                    sweepAngle = 64f,
                     useCenter = false,
                     topLeft = arcTopLeft,
                     size = arcSize,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
                 )
             } else {
-                // Standard resting gradient arcs (#B57CFF to #8B3DFF)
+                // Resting / Connected / Failed gradient arcs
                 drawArc(
                     brush = Brush.linearGradient(
-                        colors = listOf(Color(0xFFB57CFF), Color(0xFF8B3DFF))
+                        colors = listOf(accentLight, accentPrimary)
                     ),
                     startAngle = 126f,
-                    sweepAngle = 160f,
+                    sweepAngle = if (isConnected) 360f else 160f,
                     useCenter = false,
                     topLeft = arcTopLeft,
                     size = arcSize,
-                    style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = if (isConnected) 4.2.dp.toPx() else 4.dp.toPx(), cap = StrokeCap.Round)
                 )
-                drawArc(
-                    color = Color(0xFF4B2A8F).copy(alpha = 0.85f),
-                    startAngle = 298f,
-                    sweepAngle = 98f,
-                    useCenter = false,
-                    topLeft = arcTopLeft,
-                    size = arcSize,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                )
+                if (!isConnected) {
+                    drawArc(
+                        color = accentPrimary.copy(alpha = 0.55f),
+                        startAngle = 298f,
+                        sweepAngle = 98f,
+                        useCenter = false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
             }
 
             // Spinning arc while connecting/verifying
-            if (!isBoosting && state in setOf(
-                    ConnectionState.CONNECTING,
-                    ConnectionState.TESTING_SERVERS,
-                    ConnectionState.SELECTING_BEST_ROUTE,
-                    ConnectionState.ESTABLISHING_VPN,
-                    ConnectionState.VERIFYING_VPN,
-                    ConnectionState.VERIFYING_ROUTING,
-                    ConnectionState.PREPARING_GAME,
-                    ConnectionState.LAUNCHING_GAME,
-                    ConnectionState.RECONNECTING
-                )
-            ) {
+            if (isConnecting) {
                 drawArc(
                     color = Color.White.copy(alpha = 0.92f),
                     startAngle = spin,
@@ -483,60 +564,130 @@ fun NeonConnectButton(
                     style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
+        }
 
-            // Dark purple glass fill (#2E1560 center to #14092E edge) — SAME in both themes
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF2E1560),
-                        Color(0xFF200E47),
-                        Color(0xFF14092E)
-                    ),
-                    center = c,
-                    radius = maxR * 0.70f
+        // Inner circular game artwork container
+        Box(
+            modifier = Modifier
+                .size(innerDiameter)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF2E1560),
+                            Color(0xFF200E47),
+                            Color(0xFF14092E)
+                        )
+                    )
                 ),
-                radius = maxR * 0.70f,
-                center = c
-            )
+            contentAlignment = Alignment.Center
+        ) {
+            if (iconBitmap != null) {
+                Image(
+                    bitmap = iconBitmap.asImageBitmap(),
+                    contentDescription = selectedGame?.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = artScale
+                            scaleY = artScale
+                        }
+                )
+            } else if (coverResId != null) {
+                Image(
+                    painter = painterResource(id = coverResId),
+                    contentDescription = selectedGame?.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = artScale
+                            scaleY = artScale
+                        }
+                )
+            }
 
-            // Subtle inner glow rim (#B57CFF -> #8B3DFF)
+            // Subtle dark vignette + top glass reflection for premium depth & text legibility
+            if (iconBitmap != null || coverResId != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = if (isBoosting) 0.04f else 0.12f),
+                                    Color.Transparent,
+                                    Color(0xFF0E0524).copy(alpha = if (isBoosting) 0.72f else 0.58f)
+                                )
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF12072B).copy(alpha = scrimAlpha))
+                )
+            }
+
+            // Foreground content: Percentage counter while boosting, otherwise sleek power badge
+            if (isBoosting) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "${boostProgress}%",
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = (42f * buttonScale).sp,
+                        color = Color.White
+                    )
+                    Text(
+                        text = boostingLabel,
+                        fontSize = (12f * buttonScale).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = if (boostingLabel == "BOOSTING") 1.8.sp else 0.sp,
+                        color = NeonCyanGlow
+                    )
+                }
+            } else if (iconBitmap != null || coverResId != null) {
+                // Sleek frosted power badge anchored cleanly near bottom rim so the game art shines
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp * buttonScale)
+                        .size(44.dp * buttonScale)
+                        .clip(CircleShape)
+                        .background(Color(0xCC160933))
+                        .border(
+                            width = 1.4.dp,
+                            color = if (isConnected) PingGreen else accentLight.copy(alpha = 0.85f),
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PowerGlowIcon(
+                        tint = if (isConnected) PingGreen else Color.White,
+                        size = 22.dp * buttonScale
+                    )
+                }
+            } else {
+                PowerGlowIcon(
+                    tint = if (isConnected) PingGreen else Color.White,
+                    size = 74.dp * buttonScale
+                )
+            }
+        }
+
+        // Crisp glowing inner rim drawn above the clipped artwork for a refined glass lens finish
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val c = Offset(size.width / 2f, size.height / 2f)
+            val maxR = size.minDimension / 2f
             drawCircle(
                 brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFFB57CFF), Color(0xFF8B3DFF))
+                    colors = listOf(accentLight, accentPrimary)
                 ),
                 radius = maxR * 0.70f,
                 center = c,
-                style = Stroke(width = 1.6.dp.toPx())
-            )
-        }
-
-        val buttonScale = (buttonSize / 204.dp).coerceIn(0.65f, 1.15f)
-        // Show crisp bold percentage counter while boosting, otherwise power icon
-        if (isBoosting) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "${boostProgress}%",
-                    fontFamily = RajdhaniFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = (40f * buttonScale).sp,
-                    color = Color.White
-                )
-                Text(
-                    text = boostingLabel,
-                    fontSize = (12f * buttonScale).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = if (boostingLabel == "BOOSTING") 1.8.sp else 0.sp,
-                    color = Color(0xFFB57CFF)
-                )
-            }
-        } else {
-            PowerGlowIcon(
-                tint = if (state == ConnectionState.CONNECTED || state == ConnectionState.GAME_LAUNCHED) {
-                    PingGreen
-                } else {
-                    Color.White
-                },
-                size = 74.dp * buttonScale
+                style = Stroke(width = (if (isBoosting || isConnected) 2.2.dp else 1.8.dp).toPx())
             )
         }
     }
@@ -675,6 +826,23 @@ fun RegionEmblem(
     }
 }
 
+/** Resolves the built-in category artwork drawable for a game entry. */
+fun resolveGameCoverResId(game: GameEntry): Int = when {
+    game.emblemTag == "SPORTS" ||
+        game.packageName.contains("fifa") ||
+        game.packageName.contains("konami") ||
+        game.packageName.contains("fctactical") ||
+        game.packageName.contains("RL2D") -> R.drawable.img_game_sports
+    game.emblemTag.startsWith("BR") ||
+        game.packageName.contains("pubg") ||
+        game.packageName.contains("tencent.ig") ||
+        game.packageName.contains("freefire") ||
+        game.packageName.contains("fortnite") -> R.drawable.img_game_br
+    game.category == com.example.fixlag.data.GameCategory.MOBA -> R.drawable.img_game_moba
+    game.category == com.example.fixlag.data.GameCategory.RPG -> R.drawable.img_game_rpg
+    else -> R.drawable.img_game_fps
+}
+
 /** Stylized game cover artwork card supporting both real Android app icons and catalog art. */
 @Composable
 fun GameCoverArt(
@@ -687,21 +855,7 @@ fun GameCoverArt(
         runCatching { appIcon?.toBitmap(width = 160, height = 160) }.getOrNull()
     }
     val coverResId = remember(game.packageName, game.emblemTag, game.category) {
-        when {
-            game.emblemTag == "SPORTS" ||
-                game.packageName.contains("fifa") ||
-                game.packageName.contains("konami") ||
-                game.packageName.contains("fctactical") ||
-                game.packageName.contains("RL2D") -> R.drawable.img_game_sports
-            game.emblemTag.startsWith("BR") ||
-                game.packageName.contains("pubg") ||
-                game.packageName.contains("tencent.ig") ||
-                game.packageName.contains("freefire") ||
-                game.packageName.contains("fortnite") -> R.drawable.img_game_br
-            game.category == com.example.fixlag.data.GameCategory.MOBA -> R.drawable.img_game_moba
-            game.category == com.example.fixlag.data.GameCategory.RPG -> R.drawable.img_game_rpg
-            else -> R.drawable.img_game_fps
-        }
+        resolveGameCoverResId(game)
     }
 
     Box(

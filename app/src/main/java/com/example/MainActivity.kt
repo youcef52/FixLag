@@ -371,6 +371,7 @@ fun FixLagApp(vm: FixLagViewModel = viewModel()) {
                                 uiState = uiState,
                                 strings = strings,
                                 boostState = boostState,
+                                getAppIcon = { pkg -> vm.getAppIcon(pkg) },
                                 onToggleConnection = ::toggleConnection,
                                 onOpenGames = { navigateToTab(BottomNavTab.GAMES.route) },
                                 onOpenServers = { navigateToTab(BottomNavTab.SERVERS.route) },
